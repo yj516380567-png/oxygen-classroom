@@ -1,0 +1,26 @@
+limit_req_zone $binary_remote_addr zone=compass_auth:10m rate=5r/m;
+
+server {
+    listen 443 ssl;
+    server_name compass.your-school-domain.cn;
+    ssl_certificate /etc/ssl/compass/fullchain.pem;
+    ssl_certificate_key /etc/ssl/compass/privkey.pem;
+    client_max_body_size 105m;
+
+    location /api/auth/ {
+        limit_req zone=compass_auth burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 180s;
+        proxy_request_buffering off;
+    }
+}

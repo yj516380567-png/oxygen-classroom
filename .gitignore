@@ -1,0 +1,35 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.env.rehearsal
+deploy/certs/
+*.pem
+*.key
+
+# Runtime data, private child records, databases & session caches
+.runtime/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Historical screenshots that may contain real classroom / child visuals
+docs/acceptance/
+
+# Python & Node build/dependency artifacts
+.venv/
+venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.pyc
+coverage/
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
+.vscode/
+.idea/

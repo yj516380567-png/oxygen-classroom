@@ -1,0 +1,171 @@
+{
+  "version": "learning-story-methods-1.1",
+  "books": [
+    {
+      "id": "carr-2001",
+      "title": "Assessment in Early Childhood Settings: Learning Stories",
+      "source": "Margaret Carr",
+      "version": "2001",
+      "body": "阅读如何在游戏中观察学习倾向，以及如何积累跨时点的学习证据。",
+      "url": "https://books.google.com/books?vid=ISBN9780761967941",
+      "stages": ["recognize"]
+    },
+    {
+      "id": "carr-lee-2012",
+      "title": "Learning Stories: Constructing Learner Identities in Early Education",
+      "source": "Margaret Carr、Wendy Lee",
+      "version": "2012",
+      "body": "阅读学习者身份、参与和学习倾向，理解幼儿怎样发起、尝试、坚持或调整办法。",
+      "url": "https://openlibrary.org/works/OL19551514W",
+      "stages": ["recognize"]
+    },
+    {
+      "id": "carr-lee-2019",
+      "title": "Learning Stories in Practice",
+      "source": "Margaret Carr、Wendy Lee",
+      "version": "2019",
+      "body": "阅读教师如何撰写学习故事，怎样邀请幼儿和家庭参与，以及如何安排后续学习。",
+      "url": "https://books.google.com/books?vid=ISBN9781526423740",
+      "stages": ["notice", "respond"]
+    },
+    {
+      "id": "gronlund-james-2013",
+      "title": "Focused Observations: How to Observe Young Children for Assessment and Curriculum Planning",
+      "source": "Gaye Gronlund、Marlyn James",
+      "version": "2013",
+      "body": "阅读如何做有目的的观察和描述性记录，并用已记录的行为调整课程。",
+      "url": "https://books.google.com/books?vid=ISBN9781605541068",
+      "stages": ["media", "research"]
+    }
+  ],
+  "sources": {
+    "stories": {
+      "source": "Learning Stories: Observation, Reflection, and Narrative in Early Childhood Education",
+      "author": "Isauro M. Escamilla · NAEYC Young Children",
+      "edition": "Summer 2021",
+      "url": "https://www.naeyc.org/resources/pubs/yc/summer2021/learning-stories"
+    },
+    "dap": {
+      "source": "Developmentally Appropriate Practice · Observing, Documenting, and Assessing Children’s Development and Learning",
+      "author": "NAEYC",
+      "edition": "2020 position statement",
+      "url": "https://www.naeyc.org/resources/position-statements/dap/assessing-development"
+    },
+    "assessment": {
+      "source": "What is assessment in early childhood education?",
+      "author": "Vicki Hargraves · The Education Hub",
+      "edition": "2020-06-04",
+      "url": "https://theeducationhub.org.nz/what-is-assessment-in-early-childhood-education-2/"
+    }
+  },
+  "entries": [
+    {
+      "id": "observe-context",
+      "source_id": "dap",
+      "title": "在活动情境中记录行为",
+      "locator": "条目 A · 有目的地持续观察",
+      "summary": "保留活动情境、动作先后和可见结果。多人活动分别记谁做了什么，保留共同事件里的不同贡献。教师推测可另记在备注里。",
+      "stages": ["media"],
+      "keywords": ["游戏", "建构", "一起", "同伴", "多人", "顺序"]
+    },
+    {
+      "id": "work-and-process",
+      "source_id": "dap",
+      "title": "用多种材料补足过程",
+      "locator": "条目 D · 观察、访谈、作品与真实活动",
+      "summary": "作品照片可以支持对形状、位置和材料的描述。若缺少制作过程，先保留这份作品证据，再用幼儿讲述或下一次现场观察补足。",
+      "stages": ["media", "recognize", "respond"],
+      "keywords": ["照片", "作品", "成品", "过程缺失", "没看到", "未看到"]
+    },
+    {
+      "id": "observe-dialogue",
+      "source_id": "stories",
+      "title": "记录真实的动作和话语",
+      "locator": "Suggested Format of a Learning Story · Observation",
+      "summary": "把幼儿说的话放回说话人、动作和交流情境里。明确归属的原话若说明孩子的想法、选择或表达，应优先逐字保留。说话人未确认时先记录能核对的行为。",
+      "stages": ["media", "notice"],
+      "keywords": ["说", "问", "原话", "转写", "轮流", "回应", "对话"]
+    },
+    {
+      "id": "focused-episode",
+      "source_id": "stories",
+      "title": "选一个值得回看的学习片段",
+      "locator": "Developing a Learning Story · Significant classroom moment",
+      "summary": "围绕一个具体经历，用“你”讲清孩子遇到什么、怎么做、现场发生了什么变化。优先保留能说明学习过程的细节。",
+      "stages": ["notice"],
+      "keywords": ["尝试", "变化", "发现", "调整", "换", "再试"]
+    },
+    {
+      "id": "write-to-child",
+      "source_id": "stories",
+      "title": "把故事写给这个孩子",
+      "locator": "Suggested Format of a Learning Story · Observation",
+      "summary": "用孩子听得懂的话记下教师看见或听见的经过。多人场景中“你”始终指当前幼儿，用“同伴”交代他人的动作，保留相互回应。",
+      "stages": ["notice"],
+      "keywords": ["同伴", "一起", "协作", "递给", "合作", "扶住", "等待"]
+    },
+    {
+      "id": "interpret-learning",
+      "source_id": "stories",
+      "title": "从办法解释学习价值",
+      "locator": "Suggested Format of a Learning Story · What Does It Mean? / Observed Milestones or Learning Dispositions",
+      "summary": "从具体行为解释幼儿怎样发起、坚持、调整或与同伴协作。讲出办法起了什么作用，再关联有证据支持的罗盘观测点。单次行为的解释限于当时情境。",
+      "stages": ["recognize"],
+      "keywords": ["调整", "探索", "换", "协作", "轮流", "冲突", "坚持"]
+    },
+    {
+      "id": "perspectives",
+      "source_id": "assessment",
+      "title": "把理解放回关系和情境",
+      "locator": "Principles for assessment in early childhood · Holistic development / Relationships",
+      "summary": "说明同伴、材料、现场条件怎样影响幼儿的选择。对意义有不同解释时，提出一个可通过再次观察或倾听孩子来核对的问题。",
+      "stages": ["recognize", "research"],
+      "keywords": ["同伴", "协商", "争抢", "冲突", "扶住", "材料", "合作"]
+    },
+    {
+      "id": "next-opportunity",
+      "source_id": "stories",
+      "title": "把发现接到一次可尝试的活动",
+      "locator": "Suggested Format of a Learning Story · Opportunities and Possibilities",
+      "summary": "沿着本次发现提出一项可做的材料、环境或互动调整，留给孩子决定是否尝试和怎么做。回访问题聚焦可看见的选择、办法或变化。",
+      "stages": ["respond"],
+      "keywords": ["支持", "材料", "继续", "尝试", "调整", "回访"]
+    },
+    {
+      "id": "follow-up-change",
+      "source_id": "assessment",
+      "title": "按时间比较前后变化",
+      "locator": "形成性评价 · Formal assessment and a record over time",
+      "summary": "把前次观察、教师已经做过的支持和本次幼儿回应按时间说清。比较相同任务中的可见变化，注明观察条件；下一次拟做的事写成计划。",
+      "stages": ["notice", "recognize", "respond", "research"],
+      "keywords": ["回访", "前一次", "上次", "前次", "上回", "昨天", "上周"]
+    },
+    {
+      "id": "child-family-voice",
+      "source_id": "stories",
+      "title": "邀请孩子和家长补充看法",
+      "locator": "Suggested Format of a Learning Story · Questions to the Family",
+      "summary": "可邀孩子回看照片或作品、讲自己的办法。适合时邀请家长分享类似经历。已记录的话标明是谁在何时说的，待邀请的意见留作教师后续收集。",
+      "stages": ["respond", "research"],
+      "keywords": ["回看", "讲述", "照片", "作品", "家长", "家庭", "原话"]
+    },
+    {
+      "id": "curriculum-evidence",
+      "source_id": "dap",
+      "title": "用观察记录调整课程",
+      "locator": "条目 C · 用观察和记录指导课程与师幼互动",
+      "summary": "从已确认的同类记录归纳重复出现的问题。选一项可执行的材料、空间或互动改动，与相关记录对应，并注明下一轮要记录的行为。",
+      "stages": ["research"],
+      "keywords": ["教研", "材料", "环境", "投放", "课程", "师幼", "班级"]
+    },
+    {
+      "id": "observe-again",
+      "source_id": "dap",
+      "title": "跨情境核对变化",
+      "locator": "条目 A、D · 持续观察与多种证据来源",
+      "summary": "用不同日期、活动或材料下的记录比对同一个问题。记录稀少时提出补充观察计划，保留尚待核实的判断。",
+      "stages": ["research", "recognize"],
+      "keywords": ["后续", "连续", "变化", "重复", "反复", "回访", "比较", "多次"]
+    }
+  ]
+}

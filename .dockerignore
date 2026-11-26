@@ -1,0 +1,12 @@
+.env
+.env.rehearsal
+deploy/certs
+.git
+.runtime
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/dist
+**/*.db
+**/*.tsbuildinfo
+

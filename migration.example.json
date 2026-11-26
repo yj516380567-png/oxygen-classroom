@@ -1,0 +1,7 @@
+{
+  "classes": [{ "id": "pilot-class", "name": "试点班" }],
+  "teachers": [{ "id": "teacher-01", "name": "请填写教师姓名", "ding_user_id": "请填写本应用对应的钉钉userId", "role": "admin", "class_ids": ["pilot-class"] }],
+  "children": [{ "id": "child-01", "class_id": "pilot-class", "code": "C01", "name": "请填写幼儿姓名", "consent": false, "display_consent": false }],
+  "knowledge": [{ "id": "original-01", "title": "请填写知识条目标题", "sector": 3, "clue": "探究", "quote": "请替换为有权使用的知识原文", "source": "请填写资料名称及作者", "locator": "请填写页码或章节", "version": "original-1", "verified": false }],
+  "observations": []
+}

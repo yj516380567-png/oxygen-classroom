@@ -1,0 +1,85 @@
+{
+  "version": "compass-office-1.0",
+  "research_version": "compass-research-1.0",
+  "roles": [
+    {
+      "id": "media",
+      "name": "媒师傅",
+      "title": "素材事实提取",
+      "source_node": "111095",
+      "prompt_file": "roles/media.md",
+      "engine": "codex",
+      "depends_on": []
+    },
+    {
+      "id": "notice",
+      "name": "实师傅",
+      "title": "注意与发现",
+      "source_node": "124188",
+      "prompt_file": "roles/notice.md",
+      "engine": "codex",
+      "depends_on": [
+        "media"
+      ]
+    },
+    {
+      "id": "recognize",
+      "name": "识主任",
+      "title": "罗盘研判",
+      "source_node": "159581",
+      "prompt_file": "roles/recognize.md",
+      "engine": "codex",
+      "depends_on": [
+        "notice"
+      ]
+    },
+    {
+      "id": "respond",
+      "name": "励主任",
+      "title": "回应与支持",
+      "source_node": "105122",
+      "prompt_file": "roles/respond.md",
+      "engine": "codex",
+      "depends_on": [
+        "recognize"
+      ]
+    },
+    {
+      "id": "assemble",
+      "name": "合师傅",
+      "title": "校验与归档",
+      "source_node": "181657",
+      "prompt_file": "roles/assemble.md",
+      "engine": "program",
+      "depends_on": [
+        "notice",
+        "recognize",
+        "respond"
+      ]
+    },
+    {
+      "id": "coordinator",
+      "name": "罗盘管家",
+      "title": "交办与任务看板",
+      "prompt_file": "roles/coordinator.md",
+      "engine": "program",
+      "depends_on": []
+    },
+    {
+      "id": "daily",
+      "name": "日志老师",
+      "title": "生活实录整理",
+      "prompt_file": "roles/daily.md",
+      "engine": "codex",
+      "depends_on": []
+    },
+    {
+      "id": "research",
+      "name": "教研老师",
+      "title": "班级观察复盘",
+      "prompt_file": "roles/research.md",
+      "engine": "codex",
+      "depends_on": []
+    }
+  ]
+}

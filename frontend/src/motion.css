@@ -1,0 +1,1415 @@
+/* Unified motion language, responsive polish, and light/dark appearance.
+ * Every transition explains a state change using GPU-composited properties only.
+ */
+
+:root {
+  color-scheme: light dark;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+
+  --dur-instant: 90ms;
+  --dur-fast: 160ms;
+  --dur-base: 240ms;
+  --dur-spatial: 320ms;
+}
+
+/* ==========================================================================
+   1. Tabular numerals (zero jitter when live counters update)
+   ========================================================================== */
+.stat-value,
+.daily-summary b,
+.overview-metrics strong,
+.office-space-shortcuts b,
+.scene-bottom-tools b,
+.office-workflow-list strong,
+.office-quick-actions b,
+.office-3d-sign b,
+.sidebar nav button b,
+.growth-sections strong,
+.sector-legend b,
+.process-metrics strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   2. Tactile press, hover & directional icon affordances
+   ========================================================================== */
+.button,
+.icon-button,
+.text-button,
+.topbar-office-pill,
+.search-clear,
+.notification-button,
+.sidebar nav button,
+.sidebar-bottom > button,
+.office-mode-switch button,
+.office-scene-tools > button,
+.office-rail button,
+.office-space-shortcuts button,
+.office-3d-controls button,
+.scene-bottom-tools button,
+.workspace-tools-strip button,
+.workspace-tool-tabs button,
+.workspace-roles button,
+.tabs button,
+.segmented button,
+.sector-legend button,
+.story-child-tabs button,
+.batch-document-tabs button,
+.batch-frame-tabs button,
+.care-chips button,
+.care-upload-btn,
+.growth-upload,
+.scene-panel-close {
+  transition:
+    transform var(--dur-instant) var(--ease-snappy),
+    opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.button:active:not(:disabled),
+.icon-button:active:not(:disabled),
+.topbar-office-pill:active:not(:disabled),
+.office-mode-switch button:active:not(:disabled),
+.office-scene-tools > button:active:not(:disabled),
+.office-rail button:active:not(:disabled),
+.office-space-shortcuts button:active:not(:disabled),
+.office-3d-controls button:active:not(:disabled),
+.scene-bottom-tools button:active:not(:disabled),
+.workspace-tools-strip button:active:not(:disabled),
+.workspace-tool-tabs button:active:not(:disabled),
+.workspace-roles button:active:not(:disabled),
+.tabs button:active:not(:disabled),
+.segmented button:active:not(:disabled),
+.sector-legend button:active:not(:disabled),
+.story-child-tabs button:active:not(:disabled),
+.batch-document-tabs button:active:not(:disabled),
+.care-upload-btn:active:not(.disabled),
+.growth-upload:active,
+.office-send:active:not(:disabled),
+.scene-panel-close:active {
+  transform: scale(0.972);
+}
+
+/* Interactive cards & list rows */
+.stat-card,
+.office-quick-actions > button,
+.office-task,
+.observation-row,
+.timeline-entry,
+.daily-entries > button,
+.batch-row,
+.overview-record,
+.growth-sections button,
+.growth-archive-row,
+.office-archive-list button,
+.office-coverage-list button,
+.office-workflow-list button,
+.office-character-grid > button,
+.notification-list > button {
+  transition:
+    transform var(--dur-fast) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.stat-card:hover,
+.office-quick-actions > button:hover,
+.daily-entries > button:hover,
+.growth-sections button:hover:not(:disabled),
+.office-character-grid > button:hover,
+.office-workflow-list button:hover {
+  transform: translateY(-2px);
+}
+
+.stat-card:active,
+.office-quick-actions > button:active,
+.daily-entries > button:active,
+.office-task:active,
+.observation-row:active,
+.timeline-entry:active,
+.growth-sections button:active:not(:disabled),
+.growth-archive-row:active,
+.office-archive-list button:active,
+.office-coverage-list button:active,
+.office-workflow-list button:active {
+  transform: scale(0.988);
+  transition-duration: var(--dur-instant);
+}
+
+/* Directional arrow/chevron micro-glides */
+.stat-card .stat-arrow,
+.observation-row .row-chevron,
+.office-quick-actions > button > svg,
+.daily-entries > button > svg,
+.batch-row > svg:last-child,
+.overview-record > svg:last-child,
+.office-task footer svg,
+.panel-footer-link svg,
+.office-more svg,
+.office-archive-list button > svg,
+.office-coverage-list button > svg,
+.office-workflow-list button > svg,
+.notification-list > button > svg:last-child {
+  transition: transform var(--dur-fast) var(--ease-snappy);
+}
+
+.observation-row:hover .row-chevron,
+.daily-entries > button:hover > svg,
+.batch-row:hover > svg:last-child,
+.overview-record:hover > svg:last-child,
+.office-task:hover footer svg,
+.panel-footer-link:hover svg,
+.notification-list > button:hover > svg:last-child {
+  transform: translateX(3px);
+}
+
+.stat-card:hover .stat-arrow,
+.office-quick-actions > button:hover > svg,
+.office-more:hover svg,
+.office-coverage-list button:hover > svg,
+.office-workflow-list button:hover > svg {
+  transform: translate(2px, -2px);
+}
+
+/* Subtle / ghost secondary button (e.g. Bulk Records entry) */
+.button.subtle {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted, #7a8675);
+  padding: 6px 10px;
+  min-height: 32px;
+}
+.button.subtle:hover {
+  background: #edf1e7;
+  border-color: #dce3d5;
+  color: #3d5243;
+}
+
+/* Copied button confirmation */
+.button.copied {
+  background: #e6f2e5;
+  border-color: #82aa82;
+  color: #29573b;
+}
+
+/* Inputs & selects smooth border/focus transition */
+input:not([type="checkbox"]),
+textarea,
+select {
+  transition:
+    border-color var(--dur-fast) var(--ease-snappy),
+    background-color var(--dur-fast) var(--ease-snappy),
+    box-shadow var(--dur-fast) var(--ease-snappy);
+}
+
+/* ==========================================================================
+   3. Topbar round-trip pill, search clear & status polish
+   ========================================================================== */
+.topbar-office-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #d9e1d2;
+  background: #f2f5ec;
+  color: #3d5c45;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.topbar-office-pill:hover {
+  background: #e4ecdc;
+  border-color: #a9bd9f;
+}
+
+.class-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: #465a4b;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f0f3ea;
+  white-space: nowrap;
+}
+
+.search-box {
+  position: relative;
+}
+.search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #899582;
+  flex-shrink: 0;
+}
+.search-clear:hover {
+  background: #e6ebe0;
+  color: #374f3e;
+}
+
+.tool-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.tool-search-wrap input {
+  width: 100%;
+  padding-right: 32px !important;
+}
+.tool-search-wrap .search-clear {
+  position: absolute;
+  right: 8px;
+}
+
+.panel-footer-done {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: #6f8669;
+  padding-top: 14px;
+  margin-top: 8px;
+  border-top: 1px solid #edf0e7;
+}
+
+.daily-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   4. Spatial reveals, interruptible drawers, dialogs & toasts
+   ========================================================================== */
+@keyframes miya-stage-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes miya-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes miya-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.968);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes miya-sheet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes miya-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes miya-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes miya-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(97, 149, 104, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(97, 149, 104, 0);
+  }
+}
+
+.page-stage {
+  animation: miya-stage-in var(--dur-base) var(--ease-standard);
+}
+
+.modal-backdrop {
+  animation: miya-backdrop-in 180ms var(--ease-standard);
+}
+.modal-backdrop > .dialog {
+  animation: miya-dialog-in var(--dur-spatial) var(--ease-standard);
+  will-change: transform, opacity;
+}
+
+.toast {
+  animation: miya-toast-in var(--dur-base) var(--ease-standard);
+}
+.toast.in-office {
+  left: 50%;
+  bottom: 92px;
+}
+
+.daily-busy {
+  animation: miya-toast-in var(--dur-base) var(--ease-standard);
+}
+
+.conditional-field,
+.record-delete-box,
+.office-live-handoff,
+.office-ready-result,
+.care-feedback,
+.growth-message {
+  animation: miya-reveal var(--dur-base) var(--ease-standard);
+}
+
+.office-nearby-action {
+  animation: miya-toast-in 200ms var(--ease-spring);
+}
+
+details[open] > :not(summary) {
+  animation: miya-reveal 180ms var(--ease-standard);
+}
+
+/* Breathing status indicators for active background processing */
+.office-scene-card header i.working,
+.office-3d-sign.working i,
+.office-station.working i,
+.event-dot.running {
+  animation: miya-pulse 2.2s ease-in-out infinite;
+}
+
+/* Smooth SVG GrowthCompass sector selection & hover */
+.growth-compass .compass-sector path {
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+.growth-compass .compass-sector.clickable:hover path {
+  filter: brightness(1.04);
+}
+
+/* Progress & activity bars GPU scaleX interpolation (zero layout thrash) */
+.task-progress span,
+.activity-bars i {
+  width: 100%;
+  transform-origin: left center;
+  transition: transform 380ms var(--ease-standard);
+  will-change: transform;
+}
+
+/* Smooth GPU-positioned 3D signs with non-truncated opacity fade-out */
+.office-3d-signs .office-3d-sign {
+  left: 0;
+  top: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    opacity 160ms var(--ease-standard),
+    visibility 0s linear 160ms;
+}
+.office-3d-signs .office-3d-sign[data-visible="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 180ms var(--ease-standard),
+    visibility 0s linear 0s;
+}
+.office-3d-signs .office-3d-sign[data-visible="false"] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 160ms var(--ease-exit),
+    visibility 0s linear 160ms;
+}
+
+/* ==========================================================================
+   5. Interruptible Office Scene Drawers & Dock States
+   ========================================================================== */
+.scene-mode .office-task-panel {
+  display: flex !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(20px, 0, 0) scale(0.985);
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    transform var(--dur-spatial) var(--ease-standard),
+    visibility 0s linear var(--dur-spatial);
+  will-change: transform, opacity;
+}
+.scene-mode.dock-tasks .office-task-panel {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    transform var(--dur-spatial) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+
+.scene-mode .office-composer {
+  display: block !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(-50%, 18px, 0) scale(0.985);
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    transform var(--dur-spatial) var(--ease-standard),
+    visibility 0s linear var(--dur-spatial);
+  will-change: transform, opacity;
+}
+.scene-mode.dock-compose .office-composer {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(-50%, 0, 0) scale(1);
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    transform var(--dur-spatial) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+
+/* Smoothly tuck floating corner controls when a scene drawer opens (no collision) */
+.scene-mode .office-space-shortcuts,
+.scene-mode .office-3d-controls {
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    transform var(--dur-base) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+.scene-mode.dock-tasks .office-space-shortcuts {
+  display: flex !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, -8px, 0);
+  transition:
+    opacity 160ms var(--ease-exit),
+    transform 160ms var(--ease-exit),
+    visibility 0s linear 160ms;
+}
+.scene-mode.dock-tasks .office-3d-controls,
+.scene-mode.dock-compose .office-3d-controls {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 8px, 0);
+  transition:
+    opacity 160ms var(--ease-exit),
+    transform 160ms var(--ease-exit),
+    visibility 0s linear 160ms;
+}
+
+/* Active state & unsent draft dot on bottom dock */
+.scene-bottom-tools button {
+  position: relative;
+}
+.scene-bottom-tools button.active:not(:first-child) {
+  background: #e5eddc;
+  color: #36563b;
+  font-weight: 600;
+}
+.scene-bottom-tools button:first-child.active {
+  background: #536b41;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 252, 240, 0.35);
+}
+.scene-bottom-tools .draft-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f5d17e;
+  box-shadow: 0 0 0 2px #6e8559;
+}
+
+.office-scene-tools > button.active-tool {
+  background: #46664e;
+  border-color: #46664e;
+  color: #fffef4;
+}
+
+/* Mobile drawer scrim & sidebar smooth slide */
+.nav-scrim {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: rgba(24, 38, 29, 0.36);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    visibility 0s linear var(--dur-base);
+}
+.nav-scrim.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--dur-base) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+@media (max-width: 760px) {
+  .sidebar {
+    transition:
+      transform var(--dur-spatial) var(--ease-standard),
+      visibility 0s linear var(--dur-spatial);
+  }
+  .sidebar.open {
+    transition:
+      transform var(--dur-spatial) var(--ease-standard),
+      visibility 0s linear 0s;
+  }
+}
+@media (min-width: 901px) {
+  .nav-scrim {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   6. Layout & Responsive Polish (Fixes from live multi-viewport audit)
+   ========================================================================== */
+
+/* Sidebar scrollable on shorter desktop viewports (e.g. 802px) */
+.sidebar {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+@media (max-height: 860px) {
+  .brand {
+    margin-bottom: 24px;
+  }
+  .sidebar-philosophy {
+    margin: 24px 12px 14px;
+  }
+  .sidebar-philosophy p {
+    font-size: 13px;
+    margin: 10px 0 6px;
+  }
+}
+
+/* Prevent bottom-left status legend from hiding behind centered dock at <= 1280px */
+@media (max-width: 1280px) {
+  .scene-mode .office-scene-card > footer {
+    bottom: 84px;
+    left: 16px;
+  }
+}
+
+/* Keep mode switcher accessible on mobile in Office scene mode */
+@media (max-width: 650px) {
+  .scene-mode .office-header {
+    height: auto;
+    min-height: 58px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .scene-mode .office-mode-switch {
+    display: flex !important;
+    padding: 2px;
+    gap: 2px;
+    margin-left: auto;
+  }
+  .scene-mode .office-mode-switch button {
+    font-size: 10px;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .scene-mode .office-brand small {
+    display: none;
+  }
+  .scene-mode .office-scene-tools {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+  .scene-mode .office-scene-tools > button {
+    padding: 5px 8px;
+    font-size: 10px;
+  }
+  .modal-backdrop > .dialog {
+    animation: miya-sheet-in var(--dur-spatial) var(--ease-standard);
+  }
+  .toast.in-office {
+    bottom: 88px;
+  }
+}
+
+/* Overview mode header subtitle won't crush into 3 lines on medium screens */
+@media (max-width: 1050px) {
+  .miya-office:not(.scene-mode) .office-brand small {
+    display: none;
+  }
+}
+
+/* Even 1-line alignment on quick-entry & KPI cards */
+.daily-entries strong,
+.stat-title {
+  white-space: nowrap;
+}
+.daily-entries > button,
+.stat-card {
+  align-items: center;
+}
+
+/* Sticky child-name column & clean scrollbar spacing on wide tables */
+.daily-table-wrap,
+.heatmap-scroll {
+  padding-bottom: 10px;
+  scrollbar-gutter: stable;
+}
+.heatmap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.heatmap tbody th,
+.heatmap thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--paper, #fffefa);
+}
+.heatmap thead th:first-child {
+  z-index: 3;
+}
+
+/* Care upload styled button & clean 3-column field grid */
+.care-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+.care-upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.care-upload-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border: 1px solid #cdd9c9;
+  border-radius: 8px;
+  background: #f3f7ee;
+  color: #365740;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.care-upload-btn:hover:not(.disabled) {
+  background: #e6efe0;
+  border-color: #9cb498;
+}
+.care-upload-btn.disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.care-upload-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: inherit;
+}
+.care-upload-hint {
+  font-size: 12px;
+  color: #7d8e7e;
+}
+
+/* Fix .dialog label column-direction leaking into checkbox groups in daily RecordEditor */
+.dialog .option-checks label,
+.option-checks label {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.dialog .option-checks.vertical label,
+.option-checks.vertical label {
+  align-items: flex-start;
+  line-height: 1.55;
+}
+.dialog .option-checks.vertical input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+/* Growth handbook toolbar baseline alignment */
+.growth-toolbar {
+  align-items: flex-end;
+}
+
+/* ==========================================================================
+   7. Calm Botanical Dark Mode (@media prefers-color-scheme: dark)
+   ========================================================================== */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+
+:root[data-theme="dark"] {
+  color: #e6ede4;
+  background: #131815;
+  --green: #5c9973;
+  --muted: #8c9c8e;
+  --border: #2a362e;
+  --paper: #1b221e;
+}
+
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .app-shell,
+:root[data-theme="dark"] .office-mode,
+:root[data-theme="dark"] .miya-office {
+  background: #131815;
+  color: #e6ede4;
+}
+
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] textarea,
+:root[data-theme="dark"] select {
+  color: #e6ede4;
+}
+:root[data-theme="dark"] ::selection {
+  background: #335440;
+  color: #f3f8f1;
+}
+
+/* Sidebar & Topbar */
+:root[data-theme="dark"] .sidebar {
+  background: #171e1a;
+  border-right-color: #27322a;
+}
+:root[data-theme="dark"] .brand-symbol,
+:root[data-theme="dark"] .brand strong {
+  color: #dbe8d9;
+}
+:root[data-theme="dark"] .brand small,
+:root[data-theme="dark"] .workspace-label,
+:root[data-theme="dark"] .sidebar-philosophy p,
+:root[data-theme="dark"] .sidebar-philosophy small,
+:root[data-theme="dark"] .profile small,
+:root[data-theme="dark"] .sidebar-bottom > button {
+  color: #95a697;
+}
+:root[data-theme="dark"] .workspace-label span,
+:root[data-theme="dark"] .profile,
+:root[data-theme="dark"] .leaf-line i {
+  border-color: #2b372f;
+}
+:root[data-theme="dark"] .sidebar nav button {
+  color: #a9b8aa;
+}
+:root[data-theme="dark"] .sidebar nav button:hover {
+  background: #212c25;
+  color: #e4ede2;
+}
+:root[data-theme="dark"] .sidebar nav button.active {
+  background: #25382c;
+  color: #cbe8d2;
+}
+:root[data-theme="dark"] .sidebar nav button b {
+  background: #3a3121;
+  color: #ebc984;
+}
+:root[data-theme="dark"] .teacher {
+  background: #2a382e;
+  color: #cfe0ce;
+}
+
+:root[data-theme="dark"] .topbar {
+  background: rgba(23, 30, 26, 0.88);
+  border-bottom-color: #27322a;
+  backdrop-filter: blur(14px);
+}
+:root[data-theme="dark"] .breadcrumb {
+  color: #8f9f91;
+}
+:root[data-theme="dark"] .breadcrumb strong,
+:root[data-theme="dark"] .page-header h1 {
+  color: #e8f0e6;
+}
+:root[data-theme="dark"] .page-header p,
+:root[data-theme="dark"] .today-date,
+:root[data-theme="dark"] .environment-note,
+:root[data-theme="dark"] .environment-note button,
+:root[data-theme="dark"] .main-footer {
+  color: #93a395;
+}
+:root[data-theme="dark"] .top-divider {
+  background: #2b372f;
+}
+:root[data-theme="dark"] .topbar-office-pill {
+  background: #223127;
+  border-color: #354a3c;
+  color: #cde3d0;
+}
+:root[data-theme="dark"] .topbar-office-pill:hover {
+  background: #2b3f32;
+  border-color: #4d6b57;
+}
+:root[data-theme="dark"] .class-badge {
+  background: #212b25;
+  color: #c7d6c8;
+}
+:root[data-theme="dark"] .search-box input::placeholder {
+  color: #748477;
+}
+:root[data-theme="dark"] .search-clear:hover {
+  background: #2a372f;
+  color: #e6ede4;
+}
+
+/* Workspace tools strip */
+:root[data-theme="dark"] .workspace-tools-strip {
+  background: #171e1a;
+  border-bottom-color: #27322a;
+}
+:root[data-theme="dark"] .workspace-tools-strip button,
+:root[data-theme="dark"] .workspace-tool-tabs button,
+:root[data-theme="dark"] .workspace-roles button {
+  background: #202923;
+  border-color: #303e34;
+  color: #d6e1d5;
+}
+:root[data-theme="dark"] .workspace-tools-strip button:hover,
+:root[data-theme="dark"] .workspace-tool-tabs button[aria-pressed="true"],
+:root[data-theme="dark"] .workspace-roles button[aria-pressed="true"] {
+  background: #2a3d31;
+  border-color: #547b60;
+  color: #eff6ee;
+}
+
+/* Buttons & Inputs */
+:root[data-theme="dark"] .button {
+  background: #202923;
+  border-color: #324036;
+  color: #e2ebe0;
+}
+:root[data-theme="dark"] .button:hover {
+  background: #29352d;
+  border-color: #4c6252;
+}
+:root[data-theme="dark"] .button.primary {
+  background: #4d8662;
+  border-color: #4d8662;
+  color: #f6fbf5;
+}
+:root[data-theme="dark"] .button.primary:hover {
+  background: #5b9972;
+}
+:root[data-theme="dark"] .button.subtle {
+  background: transparent;
+  border-color: transparent;
+  color: #96a798;
+}
+:root[data-theme="dark"] .button.subtle:hover {
+  background: #243028;
+  border-color: #344339;
+  color: #e0eae0;
+}
+:root[data-theme="dark"] .button.copied {
+  background: #223b2c;
+  border-color: #4f8564;
+  color: #cdecd6;
+}
+:root[data-theme="dark"] .icon-button:hover,
+:root[data-theme="dark"] .scene-panel-close:hover {
+  background: #27332b;
+}
+:root[data-theme="dark"] .text-button {
+  color: #9cc1a6;
+}
+:root[data-theme="dark"] .text-button:hover {
+  color: #c8e5cf;
+}
+:root[data-theme="dark"] .text-button.danger,
+:root[data-theme="dark"] .danger {
+  color: #e49583;
+}
+
+/* Panels, Cards & Tables */
+:root[data-theme="dark"] .panel,
+:root[data-theme="dark"] .stat-card,
+:root[data-theme="dark"] .daily-capture,
+:root[data-theme="dark"] .daily-roster,
+:root[data-theme="dark"] .connection-panel,
+:root[data-theme="dark"] .batch-list,
+:root[data-theme="dark"] .daily-entries > button,
+:root[data-theme="dark"] .care-card,
+:root[data-theme="dark"] .growth-panel,
+:root[data-theme="dark"] .learning-story,
+:root[data-theme="dark"] .batch-child-card,
+:root[data-theme="dark"] .office-quick-actions > button,
+:root[data-theme="dark"] .office-scene-card,
+:root[data-theme="dark"] .office-composer,
+:root[data-theme="dark"] .office-task,
+:root[data-theme="dark"] .office-character-grid > button,
+:root[data-theme="dark"] .office-archive-list button,
+:root[data-theme="dark"] .office-coverage-list button {
+  background: #1b221e;
+  border-color: #2b372f;
+  color: #e4ece2;
+}
+:root[data-theme="dark"] .stat-value,
+:root[data-theme="dark"] .daily-section-head h2,
+:root[data-theme="dark"] .connection-panel h2,
+:root[data-theme="dark"] .care-card h2,
+:root[data-theme="dark"] .learning-story-heading h2,
+:root[data-theme="dark"] .office-greeting h1,
+:root[data-theme="dark"] .office-task h3,
+:root[data-theme="dark"] .task-panel-heading h2,
+:root[data-theme="dark"] .daily-table b {
+  color: #eaf2e8;
+}
+:root[data-theme="dark"] .stat-title,
+:root[data-theme="dark"] .stat-note,
+:root[data-theme="dark"] .daily-section-head p,
+:root[data-theme="dark"] .connection-panel p,
+:root[data-theme="dark"] .daily-entries small,
+:root[data-theme="dark"] .care-card small,
+:root[data-theme="dark"] .care-card time,
+:root[data-theme="dark"] .office-greeting p,
+:root[data-theme="dark"] .office-task p {
+  color: #93a395;
+}
+:root[data-theme="dark"] .stat-icon.green,
+:root[data-theme="dark"] .entry-icon.green,
+:root[data-theme="dark"] .quick-icon.sage {
+  background: #233428;
+  color: #93c29c;
+}
+:root[data-theme="dark"] .stat-icon.blue,
+:root[data-theme="dark"] .entry-icon.blue {
+  background: #202f38;
+  color: #8ab8d2;
+}
+:root[data-theme="dark"] .stat-icon.amber,
+:root[data-theme="dark"] .entry-icon.peach,
+:root[data-theme="dark"] .quick-icon.apricot {
+  background: #362c20;
+  color: #dfb277;
+}
+:root[data-theme="dark"] .quick-icon.lilac {
+  background: #2e2634;
+  color: #c3a4cf;
+}
+:root[data-theme="dark"] .daily-entries > button.selected {
+  background: #203127;
+  border-color: #558466;
+}
+:root[data-theme="dark"] .daily-summary {
+  background: #1f2a23;
+  color: #9eb0a1;
+}
+:root[data-theme="dark"] .daily-summary b {
+  color: #b7d7bc;
+}
+:root[data-theme="dark"] .daily-table th {
+  background: #212a24;
+  color: #98a89a;
+}
+:root[data-theme="dark"] .daily-table td {
+  border-bottom-color: #263129;
+  color: #c9d5ca;
+}
+:root[data-theme="dark"] .child-code {
+  background: #26332a;
+  color: #a9bda9;
+}
+:root[data-theme="dark"] .batch-row {
+  background: transparent;
+  border-top-color: #27322a;
+  color: #dde7dc;
+}
+:root[data-theme="dark"] .batch-row p {
+  color: #8f9f91;
+}
+
+/* Forms & Details */
+:root[data-theme="dark"] .dialog input:not([type="checkbox"]),
+:root[data-theme="dark"] .dialog textarea,
+:root[data-theme="dark"] .dialog select,
+:root[data-theme="dark"] .daily-workbench input:not([type="checkbox"]),
+:root[data-theme="dark"] .daily-workbench select,
+:root[data-theme="dark"] .daily-capture > textarea,
+:root[data-theme="dark"] .daily-record-form input:not([type="checkbox"]),
+:root[data-theme="dark"] .daily-record-form select,
+:root[data-theme="dark"] .daily-record-form textarea,
+:root[data-theme="dark"] .care-card input:not([type="checkbox"]),
+:root[data-theme="dark"] .care-card select,
+:root[data-theme="dark"] .care-card textarea,
+:root[data-theme="dark"] .growth-selectors input,
+:root[data-theme="dark"] .growth-selectors select,
+:root[data-theme="dark"] .growth-editor select,
+:root[data-theme="dark"] .growth-editor textarea,
+:root[data-theme="dark"] .growth-editor input,
+:root[data-theme="dark"] .growth-settings input,
+:root[data-theme="dark"] .growth-settings textarea,
+:root[data-theme="dark"] .class-research select,
+:root[data-theme="dark"] .class-research input,
+:root[data-theme="dark"] .class-research textarea,
+:root[data-theme="dark"] .office-feedback-input,
+:root[data-theme="dark"] .office-composer textarea {
+  background: #161c18;
+  border-color: #303e34;
+  color: #e6ede4;
+}
+:root[data-theme="dark"] .care-answer,
+:root[data-theme="dark"] .growth-sections button,
+:root[data-theme="dark"] .growth-domain-grid article,
+:root[data-theme="dark"] .growth-moments article,
+:root[data-theme="dark"] .growth-archive-row,
+:root[data-theme="dark"] .research-strategy,
+:root[data-theme="dark"] .story-support-plan,
+:root[data-theme="dark"] .story-evidence-chain,
+:root[data-theme="dark"] .workspace-reference-list details,
+:root[data-theme="dark"] .task-model-fields,
+:root[data-theme="dark"] .video-timeline,
+:root[data-theme="dark"] .voice-result,
+:root[data-theme="dark"] .extraction-preview blockquote {
+  background: #202823;
+  border-color: #2e3b32;
+  color: #dce6db;
+}
+:root[data-theme="dark"] .growth-sections button.active {
+  background: #243a2d;
+  border-color: #5b9772;
+}
+:root[data-theme="dark"] .care-upload-btn,
+:root[data-theme="dark"] .growth-upload {
+  background: #223228;
+  border-color: #3c5746;
+  color: #c9e2cd;
+}
+:root[data-theme="dark"] .care-upload-btn:hover:not(.disabled),
+:root[data-theme="dark"] .growth-upload:hover {
+  background: #2a3e31;
+}
+:root[data-theme="dark"] .care-urgent,
+:root[data-theme="dark"] .batch-warning,
+:root[data-theme="dark"] .daily-warning {
+  background: #33291b;
+  border-color: #634d2c;
+  color: #eed09c;
+}
+:root[data-theme="dark"] .record-delete-box,
+:root[data-theme="dark"] .care-error,
+:root[data-theme="dark"] .growth-message.error {
+  background: #32211e;
+  border-color: #5f3831;
+  color: #f0b1a4;
+}
+:root[data-theme="dark"] .care-feedback,
+:root[data-theme="dark"] .growth-message {
+  background: #1f3327;
+  color: #bfe0c7;
+}
+:root[data-theme="dark"] .learning-story-heading,
+:root[data-theme="dark"] .overview-intro {
+  background: linear-gradient(120deg, #1f2b23, #1a211d);
+  border-bottom-color: #2a362e;
+}
+:root[data-theme="dark"] .story-basis,
+:root[data-theme="dark"] .story-teacher-notes {
+  background: #1b221e;
+  border-top-color: #28342c;
+}
+:root[data-theme="dark"] .story-prose {
+  color: #dbe5da;
+}
+
+/* Dialogs & Modals */
+:root[data-theme="dark"] .modal-backdrop {
+  background: rgba(7, 11, 9, 0.68);
+}
+:root[data-theme="dark"] .dialog {
+  background: #1a211d;
+  border: 1px solid #2d3a31;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.58);
+}
+:root[data-theme="dark"] .dialog-header,
+:root[data-theme="dark"] .dialog-footer,
+:root[data-theme="dark"] .batch-steps,
+:root[data-theme="dark"] .step-track {
+  border-color: #29352d;
+  background: #161d19;
+}
+:root[data-theme="dark"] .dialog-header h2 {
+  color: #edf4eb;
+}
+:root[data-theme="dark"] .dialog-header p,
+:root[data-theme="dark"] .dialog-footer > span {
+  color: #8f9f91;
+}
+
+/* Office Header, Rail, Floating Glass Docks & Drawers */
+:root[data-theme="dark"] .office-header,
+:root[data-theme="dark"] .scene-mode .office-header {
+  background: rgba(23, 30, 26, 0.92);
+  border-bottom-color: #29352d;
+}
+:root[data-theme="dark"] .office-brand strong {
+  color: #eaf2e8;
+}
+:root[data-theme="dark"] .office-brand strong span {
+  color: #97a899;
+}
+:root[data-theme="dark"] .office-rail,
+:root[data-theme="dark"] .office-task-panel {
+  background: #171e1a;
+  border-color: #27322a;
+}
+:root[data-theme="dark"] .office-mode-switch {
+  background: #202923;
+  border-color: #303e34;
+}
+:root[data-theme="dark"] .office-mode-switch button {
+  color: #98a89a;
+}
+:root[data-theme="dark"] .office-mode-switch .selected {
+  background: #2d4235;
+  color: #e8f5ea;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+:root[data-theme="dark"] .office-scene-tools > button {
+  background: #202923;
+  border-color: #303e34;
+  color: #bfd0c0;
+}
+:root[data-theme="dark"] .office-scene-tools > button:hover {
+  background: #2a372f;
+}
+:root[data-theme="dark"] .office-scene-tools > button.active-tool {
+  background: #4c8260;
+  border-color: #4c8260;
+  color: #f6fbf5;
+}
+:root[data-theme="dark"] .miya-office.scene-mode,
+:root[data-theme="dark"] .scene-mode .office-scene-card {
+  background: #161c18;
+}
+:root[data-theme="dark"] .scene-mode .office-3d-room,
+:root[data-theme="dark"] .scene-mode .office-room {
+  background: radial-gradient(ellipse at 50% 42%, #242b25 0%, #19201b 65%, #121714 100%);
+}
+:root[data-theme="dark"] .scene-mode .office-scene-card > header,
+:root[data-theme="dark"] .scene-mode .office-scene-card > footer,
+:root[data-theme="dark"] .office-space-shortcuts button,
+:root[data-theme="dark"] .office-3d-controls button,
+:root[data-theme="dark"] .office-3d-controls > span,
+:root[data-theme="dark"] .office-nearby-action,
+:root[data-theme="dark"] .office-live-handoff,
+:root[data-theme="dark"] .office-ready-result {
+  background: rgba(24, 32, 27, 0.88);
+  border-color: rgba(84, 108, 91, 0.48);
+  color: #dce8db;
+  backdrop-filter: blur(12px);
+}
+:root[data-theme="dark"] .office-space-shortcuts button:hover {
+  background: rgba(41, 58, 47, 0.94);
+  border-color: #6a9477;
+}
+:root[data-theme="dark"] .office-space-shortcuts b {
+  background: #2b3d31;
+  color: #cde3d0;
+}
+:root[data-theme="dark"] .scene-bottom-tools {
+  background: rgba(24, 32, 27, 0.9);
+  border-color: rgba(84, 108, 91, 0.45);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
+}
+:root[data-theme="dark"] .scene-bottom-tools button {
+  color: #bdd0bf;
+}
+:root[data-theme="dark"] .scene-bottom-tools button:hover {
+  background: #26362b;
+  color: #ebf5ec;
+}
+:root[data-theme="dark"] .scene-bottom-tools button:first-child {
+  background: #4e8362;
+  color: #f7fcf6;
+}
+:root[data-theme="dark"] .scene-bottom-tools button.active:not(:first-child) {
+  background: #2c4334;
+  color: #e6f4e8;
+}
+:root[data-theme="dark"] .scene-mode .office-task-panel,
+:root[data-theme="dark"] .scene-mode .office-composer {
+  background: rgba(24, 31, 27, 0.94);
+  border-color: #324237;
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.52);
+}
+:root[data-theme="dark"] .office-3d-sign {
+  background: rgba(25, 33, 28, 0.92);
+  border-color: rgba(112, 140, 118, 0.5);
+  color: #e5efe4;
+}
+:root[data-theme="dark"] .office-3d-sign small {
+  color: #a9c4ae;
+}
+:root[data-theme="dark"] .office-3d-sign.working {
+  background: rgba(31, 51, 38, 0.95);
+  border-color: #6ea87e;
+}
+:root[data-theme="dark"] .office-station,
+:root[data-theme="dark"] .office-review-hotspot,
+:root[data-theme="dark"] .office-joint-station {
+  background: rgba(25, 33, 28, 0.92);
+  border-color: rgba(112, 140, 118, 0.48);
+  color: #e4efe3;
+}
+:root[data-theme="dark"] .office-engine {
+  background: #202a24;
+  border-color: #2f3e34;
+  color: #b4c4b5;
+}
+:root[data-theme="dark"] .composer-heading select,
+:root[data-theme="dark"] .composer-heading input,
+:root[data-theme="dark"] .composer-files > span,
+:root[data-theme="dark"] .composer-children b {
+  background: #232e27;
+  color: #cad8cb;
+}
+:root[data-theme="dark"] .composer-bottom {
+  border-top-color: #28342c;
+}
+:root[data-theme="dark"] .mobile-bottom-nav {
+  background: rgba(22, 29, 25, 0.94);
+  border-top-color: #29352d;
+  backdrop-filter: blur(12px);
+}
+:root[data-theme="dark"] .mobile-bottom-nav button {
+  color: #8f9f91;
+}
+:root[data-theme="dark"] .mobile-bottom-nav button.active {
+  color: #9fd1ac;
+}
+:root[data-theme="dark"] .heatmap tbody th,
+:root[data-theme="dark"] .heatmap thead th:first-child {
+  background: #1b221e;
+}
+:root[data-theme="dark"] .heatmap tbody td button {
+  color: #1c2c21;
+}
+:root[data-theme="dark"] .growth-compass circle[fill="#fffefb"] {
+  fill: #1b221e;
+}
+:root[data-theme="dark"] .growth-compass text[fill="#324e3e"],
+:root[data-theme="dark"] .growth-compass text[fill="#35443c"] {
+  fill: #dce7db;
+}
+:root[data-theme="dark"] .task-kind b {
+  background: #27342b;
+  color: #b7cbb9;
+}
+:root[data-theme="dark"] .task-kind b.review {
+  background: #3d311f;
+  color: #ebcb89;
+}
+:root[data-theme="dark"] .office-task footer {
+  border-top-color: #28342c;
+  color: #9dc2a5;
+}
+:root[data-theme="dark"] .office-task-tabs {
+  border-bottom-color: #28342c;
+}
+:root[data-theme="dark"] .office-task-tabs button {
+  color: #8f9f91;
+}
+:root[data-theme="dark"] .office-task-tabs button.active {
+  color: #b7deb9;
+  border-color: #6ea87e;
+}
+:root[data-theme="dark"] .tag {
+  background: #243329;
+  color: #bfd7c2;
+}
+:root[data-theme="dark"] .tag.green {
+  background: #203729;
+  color: #a9dbb5;
+}
+:root[data-theme="dark"] .tag.amber {
+  background: #3c301e;
+  color: #ecc984;
+}
+
+/* Pre-hydration OS dark fallback to avoid white flash */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    background: #131815;
+    color: #e6ede4;
+  }
+}
+
+/* ==========================================================================
+   8. Global Reduced Motion (OS preference OR manual in-app toggle)
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}

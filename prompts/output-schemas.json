@@ -1,0 +1,212 @@
+{
+  "media": {
+    "type": "object",
+    "properties": {
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "person_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "source_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "text",
+            "person_ids",
+            "source_ids"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "events"
+    ],
+    "additionalProperties": false
+  },
+  "notice": {
+    "type": "object",
+    "properties": {
+      "record": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "activity": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "fact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "activity",
+          "summary",
+          "fact_ids"
+        ],
+        "additionalProperties": false
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 400
+      },
+      "quotes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "source_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "source_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "record",
+      "notice",
+      "quotes"
+    ],
+    "additionalProperties": false
+  },
+  "recognize": {
+    "type": "object",
+    "properties": {
+      "interpretations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "clue": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "fact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "knowledge_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rule_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "clue",
+            "text",
+            "fact_ids",
+            "knowledge_ids",
+            "rule_ids"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "recognize": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "interpretations",
+      "recognize"
+    ],
+    "additionalProperties": false
+  },
+  "respond": {
+    "type": "object",
+    "properties": {
+      "respond": {
+        "type": "string"
+      },
+      "supports": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "strategy": {
+              "type": "string"
+            },
+            "suggestion": {
+              "type": "string"
+            },
+            "target_clues": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "strategy",
+            "suggestion",
+            "target_clues",
+            "question"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "teacher_notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "respond",
+      "supports",
+      "teacher_notes"
+    ],
+    "additionalProperties": false
+  }
+}

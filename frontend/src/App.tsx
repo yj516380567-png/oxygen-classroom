@@ -1,0 +1,1530 @@
+import { useBulkRecords } from "./BulkRecords";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  Cpu,
+  Database,
+  FileCheck2,
+  FileText,
+  Flower2,
+  HeartHandshake,
+  HelpCircle,
+  LayoutDashboard,
+  Leaf,
+  Loader2,
+  Menu,
+  Moon,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sprout,
+  Sun,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  Child,
+  Config,
+  Dashboard,
+  Observation,
+  Sector,
+  User,
+  allClues,
+  api,
+  dateLabel,
+  readableObservation,
+  post,
+  setBrowserSession,
+  stageLabels,
+} from "./api";
+import {
+  AddButton,
+  BlockScene,
+  CompassMark,
+  Dialog,
+  Empty,
+  GrowthCompass,
+  SectionTitle,
+  Tag,
+} from "./visuals";
+import { ObservationDetail } from "./recording";
+import { BatchObservation } from "./batches";
+import { presentationData, submissionView } from "./api";
+import { DailyWorkbench } from "./daily";
+import { ApplicationOverview } from "./overview";
+import { ClassResearch, type ResearchSource } from "./ClassResearch";
+import { OfficeWorkbench } from "./Office";
+import type { Handoff } from "./officeData";
+import { ResponsiveCare, type MemoryRef } from "./ResponsiveCare";
+import { ChildArchive, GrowthHandbook, type GrowthSource } from "./GrowthHandbook";
+import { WorkspaceTool, WorkspaceToolPanel } from "./WorkspaceTools";
+
+const ChildPocketWorld = lazy(() => import("./ChildPocketWorld"));
+
+type Page =
+  | "office"
+  | "overview"
+  | "daily"
+  | "care"
+  | "growth"
+  | "logs"
+  | "home"
+  | "records"
+  | "compass"
+  | "research";
+const pages = [
+  { id: "office", name: "实景教室", icon: Flower2, en: "ONE PERSON CLASS" },
+  { id: "overview", name: "应用概览", icon: LayoutDashboard, en: "APPLICATION OVERVIEW" },
+  { id: "daily", name: "今日班况", icon: CalendarDays, en: "DAILY CLASSROOM" },
+  { id: "care", name: "回应性照护", icon: HeartHandshake, en: "RESPONSIVE CARE" },
+  {
+    id: "home",
+    name: "儿童观察与成长",
+    icon: LayoutDashboard,
+    en: "WORKSPACE",
+  },
+  { id: "growth", name: "成长手册", icon: BookOpen, en: "GROWTH HANDBOOK" },
+  { id: "logs", name: "家园日志", icon: FileText, en: "FAMILY DAILY LOGS" },
+  { id: "records", name: "观察记录", icon: BookOpen, en: "OBSERVATIONS" },
+  { id: "compass", name: "成长罗盘", icon: Compass, en: "GROWTH COMPASS" },
+  { id: "research", name: "班级教研", icon: Users, en: "TEACHING INSIGHTS" },
+] as const;
+
+export default function App() {
+  const [config, setConfig] = useState<Config | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [classId, setClassId] = useState("");
+  const [page, setPage] = useState<Page>(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    return view === "overview" || view === "care" || view === "growth" || view === "records" || view === "research" ? view : "office";
+  });
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [children, setChildren] = useState<Child[]>([]);
+  const [observations, setObservations] = useState<Observation[]>([]);
+  const [days, setDays] = useState(7);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [selectedChild, setSelectedChild] = useState("all");
+  const [selectedSector, setSelectedSector] = useState(0);
+  const [activeBatch, setActiveBatch] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get("batch"),
+  );
+  const [newRecord, setNewRecord] = useState(Boolean(activeBatch));
+  const [detail, setDetail] = useState<string | null>(()=>new URLSearchParams(location.search).get("observation"));
+  const [showSettings, setShowSettings] = useState(false);
+  const [workspaceTool, setWorkspaceTool] = useState<WorkspaceTool | null>(null);
+  const [studioVersion, setStudioVersion] = useState(0);
+  const [extraHandoffs, setExtraHandoffs] = useState<Handoff[]>([]);
+  const [dailyFocusDay, setDailyFocusDay] = useState<string | undefined>();
+  const [archiveChild, setArchiveChild] = useState<string>();
+  const [pocketChildId, setPocketChildId] = useState<string | null>(null);
+  const [handbookTarget,setHandbookTarget] = useState<{child?:string;period?:string}>({});
+  const [careTarget,setCareTarget] = useState<string|undefined>(()=>new URLSearchParams(location.search).get("care_record")||undefined);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [topbarToolsOpen, setTopbarToolsOpen] = useState(false);
+  const topbarToolsRef = useRef<HTMLDivElement>(null);
+  const [mobileNav, setMobileNav] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const drawerTriggerRef = useRef<HTMLElement | null>(null);
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem("miya-theme");
+    return saved
+      ? saved === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
+  const [systemReduced, setSystemReduced] = useState(
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [manualReduced, setManualReduced] = useState(
+    () => localStorage.getItem("miya-reduced-motion") === "true",
+  );
+  const reducedMotion = systemReduced || manualReduced;
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState<{
+    message: string;
+    error: boolean;
+  } | null>(null);
+  function notice(message: string, isError = false) {
+    setToast({ message, error: isError });
+  }
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [dark]);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onScheme = () => {
+      if (!localStorage.getItem("miya-theme")) setDark(media.matches);
+    };
+    media.addEventListener("change", onScheme);
+    return () => media.removeEventListener("change", onScheme);
+  }, []);
+  function toggleTheme() {
+    setDark((prev) => {
+      const next = !prev;
+      localStorage.setItem("miya-theme", next ? "dark" : "light");
+      return next;
+    });
+  }
+  useEffect(() => {
+    document.documentElement.dataset.reducedMotion = reducedMotion ? "true" : "false";
+  }, [reducedMotion]);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setSystemReduced(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  function toggleReducedMotion() {
+    setManualReduced((prev) => {
+      const next = !prev;
+      localStorage.setItem("miya-reduced-motion", String(next));
+      return next;
+    });
+  }
+  useEffect(() => {
+    if (!mobileNav) return;
+    drawerTriggerRef.current = document.activeElement as HTMLElement | null;
+    requestAnimationFrame(() => {
+      sidebarRef.current?.querySelector<HTMLElement>("nav button")?.focus();
+    });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileNav(false);
+        drawerTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileNav]);
+  function closeMobileNav(restoreFocus = false) {
+    setMobileNav(false);
+    if (restoreFocus) requestAnimationFrame(() => drawerTriggerRef.current?.focus());
+  }
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => {
+    if (!topbarToolsOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (topbarToolsRef.current && !topbarToolsRef.current.contains(event.target as Node)) {
+        setTopbarToolsOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setTopbarToolsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [topbarToolsOpen]);
+  async function bootstrap() {
+    setError("");
+    try {
+      const value = await api<Config>("/config");
+      setConfig(value);
+      let current: User;
+      try {
+        current = await api<User>("/auth/me");
+      } catch {
+        if (value.mode === "demo") await post("/auth/demo", {});
+        else if (value.mode === "local") await post("/auth/local", {});
+        else {
+          const dd = await import("dingtalk-jsapi");
+          const code = await new Promise<string>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error("请从学校钉钉工作台打开智能罗盘")),
+              12000,
+            );
+            dd.ready(() => {
+              dd.runtime.permission
+                .requestAuthCode({ corpId: value.corp_id })
+                .then((result) => {
+                  clearTimeout(timer);
+                  resolve(result.code);
+                })
+                .catch(() => {
+                  clearTimeout(timer);
+                  reject(new Error("钉钉身份验证未完成，请从工作台重新进入"));
+                });
+            });
+          });
+          await post("/auth/dingtalk", { code });
+        }
+        current = await api<User>("/auth/me");
+      }
+      setBrowserSession(value.mode, current);
+      setUser(current);
+      setClassId(current.classes[0]?.id || "");
+      if (!current.classes.length)
+        setError("身份已验证，请管理员分配班级后使用。");
+    } catch (issue) {
+      setError((issue as Error).message);
+    }
+  }
+  useEffect(() => {
+    bootstrap();
+  }, []);
+  const loadSeq = useRef(0);
+  async function load() {
+    if (!classId) return;
+    const seq = ++loadSeq.current;
+    const targetClass = classId;
+    try {
+      const [data, roster, records] = await Promise.all([
+        api<Dashboard>(`/dashboard?class_id=${encodeURIComponent(targetClass)}&days=${days}`),
+        api<Child[]>(`/children?class_id=${encodeURIComponent(targetClass)}`),
+        api<Observation[]>(`/observations?class_id=${encodeURIComponent(targetClass)}`),
+      ]);
+      if (loadSeq.current !== seq) return;
+      setDashboard(data);
+      setChildren(roster);
+      setObservations(presentationData(records));
+    } catch (issue) {
+      if (loadSeq.current !== seq) return;
+      notice((issue as Error).message, true);
+    }
+  }
+  useEffect(() => {
+    setArchiveChild(undefined);
+    setPocketChildId(null);
+    setExtraHandoffs([]);
+  }, [classId]);
+  useEffect(() => {
+    load();
+  }, [classId, days]);
+  function navigate(next: Page) {
+    if (next === "home") setDays(7);
+    if (next !== "daily") setDailyFocusDay(undefined);
+    if (next !== "care") setCareTarget(undefined);
+    if (next !== "growth") setHandbookTarget({});
+    setPage(next);
+    setMobileNav(false);
+    window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+  }
+  const currentPage = pages.find((entry) => entry.id === page) || pages[0];
+  const activeClassName =
+    user?.classes.find((room) => room.id === classId)?.name ||
+    user?.classes[0]?.name ||
+    "当前班级";
+  const filteredRecords = observations.filter(
+    (row) =>
+      (filter === "all" ||
+        (filter === "pending"
+          ? row.stage !== "confirmed"
+          : row.stage === filter)) &&
+      (!query ||
+        `${row.title}${row.child_name}${row.notes}${row.activity}`.includes(
+          query,
+        )),
+  );
+  const bulkRecords = useBulkRecords({
+    classId, entries: filteredRecords.filter(row=>row.stage!=="processing").map(row=>({
+      id:row.id,version:row.version,kind:"observation",label:`${row.child_name} · ${row.title}`,
+    })), action:"批量删除观察", impact:"所选观察、关联支持和展示内容将被删除。其他记录仍使用的素材会保留。",
+    refresh:()=>load(), notice,
+  });
+  const coverageChildren = new Set(children.filter(child=>child.consent&&!child.withdrawn).map(child=>child.id));
+  const rangeEnd = Date.now();
+  const rangeRecords = observations.filter(row=>{
+    const time=new Date(row.observed_at).getTime();
+    return row.stage==="confirmed" && coverageChildren.has(row.child_id) &&
+      time>=rangeEnd-days*86400000 && time<=rangeEnd;
+  });
+  const childRecords = rangeRecords.filter(
+    (row) => selectedChild === "all" || row.child_id === selectedChild,
+  );
+  const compassSectors: Sector[] = (dashboard?.sectors || []).map((sector) => ({
+    ...sector,
+    count: childRecords.filter((row) =>
+      row.analysis.interpretations?.some((item) =>
+        sector.clues.includes(item.clue),
+      ),
+    ).length,
+  }));
+  const sector = compassSectors.find((entry) => entry.id === selectedSector);
+  const compassRecords = childRecords.filter(
+    (row) =>
+      !sector ||
+      row.analysis.interpretations?.some((item) =>
+        sector.clues.includes(item.clue),
+      ),
+  );
+  function openObservation(id: string) {
+    const record = observations.find(row => row.id === id);
+    if (record?.provenance.batch_id && record.stage !== "confirmed") {
+      setActiveBatch(record.provenance.batch_id);
+      setNewRecord(true);
+    } else {
+      setDetail(id);
+    }
+  }
+  function openHandbook(child?:string,period?:string) {
+    setArchiveChild(undefined);
+    setHandbookTarget({child,period});
+    navigate("growth");
+  }
+  function openGrowthSource(source:GrowthSource,childId?:string) {
+    setArchiveChild(undefined);
+    if(source.kind==="observation")openObservation(source.record_id);
+    else if(source.kind==="care"){setCareTarget(source.record_id);navigate("care");}
+    else if(source.kind==="daily"){navigate("daily");setDailyFocusDay(source.day);}
+    else if(source.kind==="month"){openHandbook(childId||handbookTarget.child,source.record_id);}
+  }
+  function openResearchSource(entry:ResearchSource) {
+    if(entry.kind==="observation")openObservation(entry.record_id);
+    if(entry.kind==="care"){setCareTarget(entry.record_id);navigate("care");}
+    if(entry.kind==="daily"){navigate("daily");setDailyFocusDay(entry.day);}
+  }
+  function openMemory(source:MemoryRef) {
+    if(source.kind==="observation")openObservation(source.record_id);
+    else if(source.kind==="care"){setCareTarget(source.record_id);navigate("care");}
+  }
+  function recordRow(row: Observation, index: number, compact = false) {
+    const media=row.assets.find(asset=>asset.frames.length||asset.kind==="image");
+    return (
+      <button
+        className={`observation-row ${compact ? "compact" : ""}`}
+        key={row.id}
+        onClick={() => openObservation(row.id)}
+      >
+        <div className={`record-art art-${index % 4}`}>
+          {media?.frames[0] ? (
+            <img loading="lazy" src={row.original_media&&!submissionView?media.frames[0].raw_url:media.frames[0].safe_url} alt="观察画面" />
+          ) : !submissionView&&row.original_media&&media?.kind==="image"?
+            <img loading="lazy" src={media.url} alt="观察照片"/>:<BlockScene variant={index} />}
+          {row.provenance.mode === "example" && <span>示例插画</span>}
+        </div>
+        <div className="record-info">
+          <div className="record-title">
+            <h3>{row.title}</h3>
+            {row.provenance.source_observation_id&&<span className="tag green">关联新稿</span>}
+            {!compact && (
+              <Tag color={row.stage === "confirmed" ? "green" : "amber"}>
+                {stageLabels[row.stage]}
+              </Tag>
+            )}
+          </div>
+          <p>
+            {row.child_name}
+            <i />
+            {row.activity}
+            <i />
+            {dateLabel(row.observed_at, true)}
+          </p>
+          <div className="record-clues">
+            {row.analysis.interpretations?.map((item) => (
+              <span key={item.clue}>{item.clue}</span>
+            ))}
+            {!row.analysis.interpretations?.length && (
+              <span>等待发现成长线索</span>
+            )}
+          </div>
+        </div>
+        {compact && (
+          <Tag color={row.stage === "confirmed" ? "green" : "amber"}>
+            {stageLabels[row.stage]}
+          </Tag>
+        )}
+        <ChevronRight size={17} className="row-chevron" />
+      </button>
+    );
+  }
+  if (error)
+    return (
+      <div className="login-screen">
+        <CompassMark size={62} />
+        <h1>见芽 OPC</h1>
+        <p>{error}</p>
+        <button className="button primary" onClick={bootstrap}>
+          重新连接
+        </button>
+        <small>ONE PERSON CLASS · 一人教室工作台</small>
+      </div>
+    );
+  if (!user || !dashboard || !config)
+    return (
+      <div className="login-screen">
+        <CompassMark size={62} />
+        <h1>见芽 OPC</h1>
+        <p>
+          <Loader2 className="spin" size={18} />
+          正在打开你的一人教室
+        </p>
+      </div>
+    );
+  return (
+    <div className={`app-shell ${page === "office" ? "office-mode" : ""}`}>
+      <div
+        className={`nav-scrim ${mobileNav ? "open" : ""}`}
+        aria-hidden={!mobileNav}
+        onClick={() => closeMobileNav(true)}
+      />
+      <aside ref={sidebarRef} className={`sidebar ${mobileNav ? "open" : ""}`}>
+        <button className="brand" onClick={() => navigate("office")}>
+          <span className="brand-symbol">
+            <CompassMark size={36} />
+          </span>
+          <span>
+            <strong>
+              见芽 <em>OPC</em>
+            </strong>
+            <small>ONE PERSON CLASS</small>
+          </span>
+        </button>
+        <div className="workspace-label">
+          一人教室工作台<span>{activeClassName}</span>
+        </div>
+        <nav aria-label="主要导航">
+          {(
+            [
+              { title: "实景空间", ids: ["office"] },
+              { title: "日常带班", ids: ["daily", "records", "logs", "care"] },
+              { title: "成长与教研", ids: ["home", "compass", "growth", "research", "overview"] },
+            ] as const
+          ).map((group) => (
+            <div className="sidebar-nav-group" key={group.title}>
+              <span className="sidebar-group-title">{group.title}</span>
+              {group.ids.map((id) => {
+                const entry = pages.find((p) => p.id === id)!;
+                const Icon = entry.icon;
+                return (
+                  <button
+                    key={entry.id}
+                    className={page === entry.id ? "active" : ""}
+                    onClick={() => navigate(entry.id)}
+                  >
+                    <Icon size={18} strokeWidth={1.7} />
+                    <span>{entry.name}</span>
+                    {entry.id === "records" && dashboard.pending > 0 && (
+                      <b>{dashboard.pending}</b>
+                    )}
+                    {page === entry.id && <i />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <button onClick={toggleTheme} aria-pressed={dark}>
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+            {dark ? "浅色外观" : "深色外观"}
+          </button>
+          <button onClick={() => setShowSettings(true)}>
+            <Settings2 size={18} />
+            系统与接入
+            <ChevronRight size={14} />
+          </button>
+          <button onClick={() => setShowHelp(true)}>
+            <HelpCircle size={18} />
+            使用指南
+            <ArrowUpRight size={14} />
+          </button>
+          <div className="profile">
+            <span className="avatar teacher">师</span>
+            <div>
+              <strong>{user.name}</strong>
+              <small>
+                {config.mode === "demo" ? "本地试用空间" : "教师工作空间"}
+              </small>
+            </div>
+            <span className="online-dot" />
+          </div>
+        </div>
+      </aside>
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <button
+              className="icon-button mobile-menu"
+              aria-label="打开导航"
+              onClick={() => setMobileNav(true)}
+            >
+              <Menu size={21} />
+            </button>
+            <span>我的工作空间</span>
+            <ChevronRight size={13} />
+            <strong>{currentPage.name}</strong>
+          </div>
+          <div className="topbar-actions">
+            <div className="search-box">
+              <Search size={16} />
+              <input
+                aria-label="搜索观察记录"
+                placeholder="搜索观察记录、成长线索"
+                value={query}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query) {
+                    event.stopPropagation();
+                    setQuery("");
+                  }
+                }}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  if (event.target.value) setPage("records");
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setQuery("")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="topbar-office-pill"
+              onClick={() => navigate("office")}
+              title="回到 3D 实景教室"
+            >
+              <Leaf size={14} />
+              <span>实景教室</span>
+            </button>
+            <div className="tools-popover-wrap" ref={topbarToolsRef}>
+              <button
+                type="button"
+                className={`tools-popover-trigger topbar-tools-btn ${topbarToolsOpen ? "open" : ""}`}
+                aria-expanded={topbarToolsOpen}
+                aria-haspopup="menu"
+                onClick={() => setTopbarToolsOpen((v) => !v)}
+              >
+                <SlidersHorizontal size={14} />
+                <span>工具</span>
+                <ChevronDown size={13} className="tools-chevron" />
+              </button>
+              {topbarToolsOpen && (
+                <div className="tools-popover-menu" role="menu" aria-label="工作台资料和配置">
+                  <div className="tools-menu-section">
+                    <small>专业工具</small>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTopbarToolsOpen(false);
+                        setWorkspaceTool({ kind: "agents" });
+                      }}
+                    >
+                      <Users size={15} /> 伙伴与协作
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTopbarToolsOpen(false);
+                        setWorkspaceTool({ kind: "models" });
+                      }}
+                    >
+                      <Cpu size={15} /> 模型与 API
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTopbarToolsOpen(false);
+                        setWorkspaceTool({ kind: "prompts" });
+                      }}
+                    >
+                      <FileText size={15} /> 提示词
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTopbarToolsOpen(false);
+                        setWorkspaceTool({ kind: "knowledge" });
+                      }}
+                    >
+                      <BookOpen size={15} /> 知识库
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTopbarToolsOpen(false);
+                        setWorkspaceTool({ kind: "data" });
+                      }}
+                    >
+                      <Database size={15} /> 数据管理
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className={`notification-button ${dashboard.pending > 0 ? "has-pending" : ""}`}
+              aria-label={dashboard.pending > 0 ? `查看待办（${dashboard.pending}条）` : "查看待办"}
+              onClick={() => setShowNotifications(true)}
+            >
+              <Bell size={19} />
+              {dashboard.pending > 0 && <i />}
+            </button>
+            <span className="top-divider" />
+            {user.classes.length > 1 ? (
+              <select
+                className="class-select"
+                aria-label="选择班级"
+                value={classId}
+                onChange={(event) => setClassId(event.target.value)}
+              >
+                {user.classes.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="class-badge">{activeClassName}</span>
+            )}
+          </div>
+        </header>
+        <main>
+          {(submissionView ||
+            config.mode === "demo" ||
+            Boolean(config.ui_notice) ||
+            !config.model_configured ||
+            config.ai_mode !== "live") && (
+            <div className="environment-note">
+              <span>
+                <i />
+                {config.mode === "demo"
+                  ? "示例体验"
+                  : config.mode === "local"
+                    ? "本机教室"
+                    : "正式环境"}
+                <b>·</b>
+                {submissionView
+                  ? `申报截图预览 · 幼儿姓名以编号呈现${config.ui_notice ? " · " + config.ui_notice : ""}`
+                  : config.ui_notice ||
+                    (config.mode === "demo"
+                      ? "当前含合成示例，可完整体验业务流程"
+                      : "人工记录可用 · AI 服务待配置")}
+              </span>
+              <button onClick={() => setShowSettings(true)}>
+                {config.model_configured && config.ai_mode === "live"
+                  ? "AI 服务已配置"
+                  : "查看接入配置"}
+                <ArrowUpRight size={12} />
+              </button>
+            </div>
+          )}
+          <div className="page-header">
+            <div>
+              <span className="eyebrow">{currentPage.en}</span>
+              <h1>
+                {page === "daily"
+                  ? `${activeClassName} · 今日班况`
+                  : page === "home"
+                    ? "把每一次发现，连成成长的故事"
+                    : currentPage.name}
+              </h1>
+              <p>
+                {
+                  {
+                    office: "把复杂留给系统，把时间留给小伢儿。",
+                    overview: `${activeClassName}应用规模、材料口径与当前记录，一页查看。`,
+                    home: "从真实的观察出发，让每一个孩子都被理解与支持。",
+                    daily: "从今天的生活记录开始，陪伴每一位孩子成长。",
+                    care: "用一日生活中的真实问题练习回应，记录成人做法与幼儿反应。",
+                    growth: "把日常观察整理成月度手册和学期材料。",
+                    logs: "把实际记录整理成原版日志，由本人核对后发给对应家长。",
+                    records: "留住真实发生的学习，让专业判断有迹可循。",
+                    compass: "循着六个方向，看见孩子独特的成长轨迹。",
+                    research: "从班级观察中发现线索，一起调整课程与支持。",
+                  }[page]
+                }
+              </p>
+            </div>
+            <div className="page-header-action">
+              {page === "home" && (
+                <span className="today-date">
+                  <CalendarDays size={16} />
+                  {new Intl.DateTimeFormat("zh-CN", {
+                    month: "long",
+                    day: "numeric",
+                    weekday: "long",
+                    timeZone: "Asia/Shanghai",
+                  }).format(new Date())}
+                </span>
+              )}
+              {page !== "care" && page !== "growth" && <AddButton onClick={() => setNewRecord(true)} />}
+            </div>
+          </div>
+          {page === "office" && <OfficeWorkbench classId={classId} className={activeClassName} children={children} observations={observations} teacher={user.name}
+            studioVersion={studioVersion} extraHandoffs={extraHandoffs}
+            dark={dark} onToggleTheme={toggleTheme}
+            reduced={reducedMotion} systemReduced={systemReduced} onToggleReduced={toggleReducedMotion}
+            canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)} onOpenTool={setWorkspaceTool}
+            onDailyDate={date=>{navigate("daily");setDailyFocusDay(date);}}
+            onNavigate={next => navigate(next as Page)}
+            onOpenGrowth={() => navigate("growth")}
+            onCompass={id=>{setSelectedChild("all");setDays(30);setSelectedSector(id);navigate("compass");}}
+            onArchives={()=>{setQuery("");setFilter("confirmed");navigate("records");}} onChildArchive={setArchiveChild} onPocketWorld={setPocketChildId} onRecord={() => setNewRecord(true)}
+            onBatch={id => {setActiveBatch(id);setNewRecord(true);}} onObservation={openObservation} onResearchSource={openResearchSource} onChanged={load} notice={notice}/>}
+          {page !== "office" && <div key={page} className="page-stage">
+          {page === "overview" && <ApplicationOverview classId={classId} onOpen={openObservation} onRecord={() => setNewRecord(true)} />}
+          {page === "care" && <ResponsiveCare key={classId+":"+(careTarget||"")} classId={classId} children={children} initialRecord={careTarget} onSource={openMemory} originals={config.original_media_class_id===classId}
+            canEdit={!submissionView && ["teacher","reviewer","admin"].includes(user.role)} admin={user.role==="admin" && !submissionView}/> }
+          {page === "growth" && <GrowthHandbook key={classId+":"+(handbookTarget.child||"")+":"+(handbookTarget.period||"")}
+            classId={classId} children={children} initialChild={handbookTarget.child} initialPeriod={handbookTarget.period}
+            canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)} admin={user.role==="admin"&&!submissionView}
+            onSource={openGrowthSource}/>}
+          {(page === "daily" || page === "logs") && (
+            <DailyWorkbench
+              key={`${classId}-${page}`}
+              classId={classId}
+              user={user}
+              initialDay={page==="daily"?dailyFocusDay:undefined}
+              view={page}
+              onNavigate={navigate}
+              onObservation={(id) => {
+                setDetail(id);
+                load();
+              }}
+              notice={notice}
+            />
+          )}
+          {page === "home" && (
+            <>
+              <section className="welcome-banner">
+                <div className="banner-content">
+                  <span className="banner-label">
+                    <Sprout size={15} />
+                    让学习被看见
+                  </span>
+                  <h2>
+                    从一次观察，
+                    <br />
+                    看见更多可能。
+                  </h2>
+                  <p>
+                    发现细微的尝试，读懂行为背后的学习，
+                    <br className="desktop-break" />
+                    把适宜的支持带回真实的教育现场。
+                  </p>
+                  <button
+                    onClick={() => {
+                      navigate("compass");
+                      setSelectedSector(0);
+                    }}
+                  >
+                    打开成长罗盘
+                    <ArrowUpRight size={17} />
+                  </button>
+                  <div className="banner-steps">
+                    <span>
+                      <b>D1</b>智识
+                    </span>
+                    <i />
+                    <span>
+                      <b>D2</b>精解
+                    </span>
+                  </div>
+                </div>
+                <div className="banner-illustration">
+                  <div className="orbital orbit-one" />
+                  <div className="orbital orbit-two" />
+                  <span className="floating-chip chip-top">
+                    <span className="tiny-dot blue" />
+                    一次专注的尝试
+                  </span>
+                  <BlockScene variant={2} large />
+                  <span className="floating-chip chip-bottom">
+                    <CheckCircle2 size={15} />
+                    每一次成长都有迹可循
+                  </span>
+                  <span className="illustration-star star-one">✧</span>
+                  <span className="illustration-star star-two">✦</span>
+                </div>
+              </section>
+              <div className="stats-grid">
+                {[
+                  {
+                    title: "本周观察",
+                    value: dashboard.total,
+                    unit: "条",
+                    icon: BookOpen,
+                    color: "green",
+                    note: "已完成教师审核",
+                    target: "records",
+                  },
+                  {
+                    title: "已被看见的幼儿",
+                    value: dashboard.covered,
+                    unit: `/ ${dashboard.children_count}`,
+                    icon: Users,
+                    color: "blue",
+                    note: "近7天有已审核观察",
+                    target: "research",
+                  },
+                  {
+                    title: "等待专业审核",
+                    value: dashboard.pending,
+                    unit: "条",
+                    icon: FileCheck2,
+                    color: "amber",
+                    note: "从一条真实记录开始",
+                    target: "records",
+                  },
+                ].map((item) => (
+                  <button
+                    className="stat-card"
+                    key={item.title}
+                    onClick={() => {
+                      setFilter(
+                        item.title === "等待专业审核" ? "pending" : "all",
+                      );
+                      navigate(item.target as Page);
+                    }}
+                  >
+                    <span className={`stat-icon ${item.color}`}>
+                      <item.icon size={19} strokeWidth={1.7} />
+                    </span>
+                    <span className="stat-title">{item.title}</span>
+                    <span className="stat-value">
+                      {item.value}
+                      <small>{item.unit}</small>
+                    </span>
+                    <span className="stat-note">{item.note}</span>
+                    <ArrowUpRight className="stat-arrow" size={15} />
+                  </button>
+                ))}
+              </div>
+              <div className="home-main-grid">
+                <section className="panel recent-panel">
+                  <SectionTitle
+                    title="最近的观察与发现"
+                    subtitle="一段行为，一份值得珍藏的学习"
+                    action="全部记录"
+                    onAction={() => {
+                      setFilter("all");
+                      navigate("records");
+                    }}
+                  />
+                  <div className="observation-list">
+                    {observations
+                      .slice(0, 3)
+                      .map((row, index) => recordRow(row, index, true))}
+                  </div>
+                  {dashboard.pending > 0 ? (
+                    <button
+                      className="panel-footer-link"
+                      onClick={() => {
+                        setFilter("pending");
+                        navigate("records");
+                      }}
+                    >
+                      <span className="tiny-dot amber" />
+                      还有{dashboard.pending}条记录，等待你的专业回应
+                      <ArrowRight size={15} />
+                    </button>
+                  ) : (
+                    <p className="panel-footer-done">
+                      <CheckCircle2 size={14} />
+                      所有观察记录均已完成专业审核
+                    </p>
+                  )}
+                </section>
+                <section className="panel compass-preview">
+                  <SectionTitle
+                    title="本周成长的线索"
+                    action="探索罗盘"
+                    onAction={() => navigate("compass")}
+                  />
+                  <GrowthCompass
+                    sectors={dashboard.sectors}
+                    compact
+                    onSelect={(id) => {
+                      setSelectedSector(id);
+                      navigate("compass");
+                    }}
+                  />
+                  <p className="chart-caption">
+                    <span className="tiny-dot green" />
+                    点击扇区，回到每一条观察证据
+                  </p>
+                </section>
+              </div>
+              <div className="home-bottom-grid">
+                <section className="insight-card">
+                  <Flower2 size={26} strokeWidth={1.3} />
+                  <div>
+                    <span className="eyebrow">本周关注</span>
+                    <h3>每个孩子，都值得被看见</h3>
+                    <p>
+                      {dashboard.children_count - dashboard.covered > 0
+                        ? `还有${dashboard.children_count - dashboard.covered}名幼儿，近7天尚缺已审核的观察。下一次，试着走近他们的游戏。`
+                        : "本班所有幼儿近7天都已有已审核的观察，继续保持日常自然记录。"}
+                    </p>
+                    <button
+                      className="text-button"
+                      onClick={() => navigate("research")}
+                    >
+                      查看班级关注分布
+                      <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </>
+          )}
+          {page === "records" && (
+            <section className="panel records-page">
+              <div className="list-toolbar">
+                <div className="tabs">
+                  {[
+                    ["all", "全部记录"],
+                    ["pending", "待处理"],
+                    ["confirmed", "已审核"],
+                  ].map(([value, label]) => (
+                    <button
+                      key={value}
+                      className={filter === value ? "active" : ""}
+                      onClick={() => setFilter(value)}
+                    >
+                      {label}
+                      {value === "pending" && <span>{dashboard.pending}</span>}
+                    </button>
+                  ))}
+                </div>
+                <span className="muted">共{filteredRecords.length}条</span>
+              </div>
+              {["teacher","reviewer","admin"].includes(user.role) && bulkRecords.controls}
+              {filteredRecords.length ? (
+                filteredRecords.map((row, index) => <div className="bulk-row" key={row.id}>
+                  {bulkRecords.checkbox(row.id)}{recordRow(row,index)}
+                </div>)
+              ) : (
+                <Empty
+                  title="这里还没有观察记录"
+                  text="记录一段真实发生的游戏或互动，成长故事从这里开始。"
+                  action={<AddButton onClick={() => setNewRecord(true)} />}
+                />
+              )}
+            </section>
+          )}
+          {page === "compass" && (
+            <>
+              <div className="view-toolbar">
+                <div>
+                  <select
+                    aria-label="选择幼儿"
+                    value={selectedChild}
+                    onChange={(event) => setSelectedChild(event.target.value)}
+                  >
+                    <option value="all">全班幼儿</option>
+                    {children
+                      .filter((child) => !child.withdrawn)
+                      .map((child) => (
+                        <option key={child.id} value={child.id}>
+                          {child.name}
+                        </option>
+                      ))}
+                  </select>
+                  <span className="muted">
+                    {childRecords.length}条已审核观察
+                  </span>
+                </div>
+                <div className="segmented">
+                  {[7, 30, 90].map((value) => (
+                    <button
+                      key={value}
+                      className={days === value ? "active" : ""}
+                      onClick={() => setDays(value)}
+                    >
+                      近{value}天
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="compass-page-grid">
+                <section className="panel compass-large">
+                  <SectionTitle
+                    title="沿着成长的方向"
+                    subtitle="六个扇区 · 十二条观察线索"
+                  />
+                  <GrowthCompass
+                    sectors={compassSectors}
+                    selected={selectedSector}
+                    onSelect={(value) =>
+                      setSelectedSector((previous) =>
+                        previous === value ? 0 : value,
+                      )
+                    }
+                  />
+                  <div className="sector-legend">
+                    {compassSectors.map((entry) => (
+                      <button
+                        key={entry.id}
+                        aria-pressed={entry.id === selectedSector}
+                        className={entry.id === selectedSector ? "active" : ""}
+                        onClick={() =>
+                          setSelectedSector((previous) =>
+                            previous === entry.id ? 0 : entry.id,
+                          )
+                        }
+                      >
+                        <i style={{ background: entry.color }} />
+                        {entry.name}
+                        <b>{entry.count}</b>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="chart-caption">
+                    扇区呈现观察记录覆盖，不表示发展分数。点击查看观测点与相关证据。
+                  </p>
+                </section>
+                <section className="panel evidence-timeline">
+                  <SectionTitle
+                    title={
+                      sector
+                        ? `${sector.clues.join("与")}的证据`
+                        : "成长的时间线"
+                    }
+                    subtitle="点击记录，核对具体行为和支持过程"
+                    action={selectedSector ? "查看全部" : undefined}
+                    onAction={() => setSelectedSector(0)}
+                  />
+                  {sector&&<details className="story-basis compass-guide" open><summary>{sector.name} · 观测点</summary>{sector.clues.map(clue=><div key={clue}><h4>{clue}</h4><ul>{sector.observation_points?.filter(p=>p.clue===clue).map(p=><li key={p.id}>{p.text}</li>)}</ul></div>)}<small>来源：指领性罗盘原研究母盘</small></details>}
+                  {compassRecords.length ? (
+                    compassRecords.slice(0, 20).map((row, index) => (
+                      <button
+                        className="timeline-entry"
+                        key={row.id}
+                        onClick={() => openObservation(row.id)}
+                      >
+                        <span
+                          className="timeline-marker"
+                          style={{
+                            background: compassSectors[(index + 1) % 6]?.color,
+                          }}
+                        />
+                        <small>
+                          {dateLabel(row.observed_at)} · {row.child_name}
+                        </small>
+                        <h3>{row.title}</h3>
+                        <p>{readableObservation(row.analysis.facts?.[0]?.text||'',row)}</p>
+                        <div className="record-clues">
+                          {row.analysis.interpretations?.map((item) => (
+                            <span key={item.clue}>{item.clue}</span>
+                          ))}
+                        </div>
+                      </button>
+                    ))
+                  ) : (
+                    <Empty
+                      title="等待下一次发现"
+                      text="这个方向暂缺已审核的观察，可以在自然活动中持续关注。"
+                    />
+                  )}
+                </section>
+              </div>
+            </>
+          )}
+          {page === "research" && (
+            <>
+              <ClassResearch key={classId} classId={classId} canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)}
+                onSource={openResearchSource}/>
+              <section className="panel heatmap-panel">
+                <SectionTitle
+                  title="每个孩子，被看见的方向"
+                  subtitle={`近${days}天已审核观察，单元格显示相关线索的条数`}
+                />
+                <div className="heatmap-scroll">
+                  <table className="heatmap">
+                    <thead>
+                      <tr>
+                        <th>观察对象</th>
+                        {allClues.map((clue) => (
+                          <th key={clue}>{clue}</th>
+                        ))}
+                        <th>合计</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dashboard.coverage.map((child) => (
+                        <tr key={child.id}>
+                          <th>
+                            <button
+                              onClick={() => {
+                                setSelectedChild(child.id);
+                                setSelectedSector(0);
+                                navigate("compass");
+                              }}
+                            >
+                              {child.name}
+                              <small>{child.code}</small>
+                            </button>
+                          </th>
+                          {allClues.map((clue, index) => (
+                            <td key={clue}>
+                              <button
+                                aria-label={`${child.name}${clue}${child.clues[clue]}条观察`}
+                                onClick={() => {
+                                  setSelectedChild(child.id);
+                                  setSelectedSector(Math.floor(index / 2) + 1);
+                                  navigate("compass");
+                                }}
+                                style={{
+                                  background: child.clues[clue]
+                                    ? `color-mix(in srgb, ${dashboard.sectors[Math.floor(index / 2)].color} ${Math.min(85, child.clues[clue] * 22 + 20)}%, white)`
+                                    : "#f3f5f0",
+                                }}
+                              >
+                                {child.clues[clue] || "·"}
+                              </button>
+                            </td>
+                          ))}
+                          <td className="heatmap-total">{child.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="chart-caption">
+                  点击单元格，查看支撑这一条线索的具体记录。
+                </p>
+              </section>
+              <div className="research-bottom">
+                <section className="panel">
+                  <SectionTitle
+                    title="观察发生在哪里"
+                    subtitle="已审核观察的活动情境分布"
+                  />
+                  <div className="activity-bars">
+                    {dashboard.activities.map((activity, index) => (
+                      <div key={activity.name}>
+                        <span>{activity.name}</span>
+                        <div>
+                          <i
+                            style={{
+                              transform: `scaleX(${activity.count / Math.max(...dashboard.activities.map((item) => item.count), 1)})`,
+                              background: dashboard.sectors[index % 6].color,
+                            }}
+                          />
+                        </div>
+                        <b>{activity.count}</b>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <section className="panel">
+                  <SectionTitle
+                    title="人机协同的过程记录"
+                    subtitle="统计来源于系统内的真实操作日志"
+                  />
+                  <div className="process-metrics">
+                    <div>
+                      <strong>
+                        {Math.round(dashboard.review_seconds / 60)}
+                        <small>分钟</small>
+                      </strong>
+                      <span>本期记录的审核用时</span>
+                    </div>
+
+                    <div>
+                      <strong>
+                        {
+                          observations.filter((row) => row.revision_count > 0)
+                            .length
+                        }
+                        <small>条</small>
+                      </strong>
+                      <span>留有教师修订的记录</span>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </>
+          )}
+          </div>}
+          <footer className="main-footer">
+            <span>
+              <CompassMark size={16} />
+              见芽 OPC · 一人教室工作台
+            </span>
+            <span>
+              ONE PERSON CLASS
+              <i />
+              看见每一种发芽
+            </span>
+          </footer>
+        </main>
+      </div>
+      <nav className="mobile-bottom-nav" aria-label="手机导航">
+        {pages
+          .filter((entry) =>
+            ["daily", "home", "logs", "compass"].includes(entry.id),
+          )
+          .map((entry) => {
+            const Icon = entry.icon;
+            return (
+              <button
+                className={page === entry.id ? "active" : ""}
+                key={entry.id}
+                onClick={() => navigate(entry.id)}
+              >
+                <Icon size={21} />
+                <span>{entry.id === "home" ? "观察与成长" : entry.name}</span>
+              </button>
+            );
+          })}
+        <button
+          className={!["daily", "home", "logs", "compass"].includes(page) ? "active" : ""}
+          onClick={() => setMobileNav(true)}
+        >
+          <MoreHorizontal size={22} />
+          <span>更多</span>
+        </button>
+      </nav>
+      {newRecord && (
+        <BatchObservation
+          classId={classId}
+          canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)}
+          initialId={activeBatch}
+          children={children}
+          onChanged={load}
+          onClose={() => { setNewRecord(false); setActiveBatch(null); }}
+          onCreated={(id) => {
+            setNewRecord(false);
+            setActiveBatch(null);
+            setDetail(id);
+            load();
+          }}
+          notice={notice}
+        />
+      )}
+      {detail && (!submissionView||children.length>0) && (
+        <ObservationDetail
+          key={detail}
+          id={detail}
+          children={children}
+          canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)}
+          onClose={() => setDetail(null)}
+          onChanged={load}
+          notice={notice}
+          onRegenerate={(batchId) => {setDetail(null);setActiveBatch(batchId);setNewRecord(true);}}
+        />
+      )}
+      {archiveChild && children.some((child) => child.id === archiveChild && child.class_id === classId) && (
+        <ChildArchive
+          key={archiveChild}
+          classId={classId}
+          child={children.find((child) => child.id === archiveChild)!}
+          onClose={() => setArchiveChild(undefined)}
+          onSource={openGrowthSource}
+          onHandbook={(period) => openHandbook(archiveChild, period)}
+          onPocketWorld={() => setPocketChildId(archiveChild)}
+        />
+      )}
+      {pocketChildId && children.some((child) => child.id === pocketChildId && child.class_id === classId) && (
+        <Suspense
+          fallback={
+            <div className="pocket-world-backdrop" role="status">
+              <div className="pocket-world-loading">
+                <Loader2 className="spin" size={20} /> 正在展开 3D 口袋成长世界…
+              </div>
+            </div>
+          }
+        >
+          <ChildPocketWorld
+            key={pocketChildId}
+            child={children.find((child) => child.id === pocketChildId)!}
+            observations={observations}
+            reduced={reducedMotion}
+            onClose={() => setPocketChildId(null)}
+            onOpenObservation={(obsId) => {
+              setPocketChildId(null);
+              openObservation(obsId);
+            }}
+            onOpenArchive={(cid) => {
+              setPocketChildId(null);
+              setArchiveChild(cid);
+            }}
+            notice={notice}
+          />
+        </Suspense>
+      )}
+      {workspaceTool && (
+        <WorkspaceToolPanel
+          key={`${classId}-${workspaceTool.kind}-${workspaceTool.role || ""}-${workspaceTool.tab || ""}`}
+          tool={workspaceTool}
+          classId={classId}
+          children={children}
+          canEdit={!submissionView && ["teacher", "reviewer", "admin"].includes(user.role)}
+          notice={notice}
+          onAgentsChanged={() => setStudioVersion((v) => v + 1)}
+          onSimulateHandoffs={(pairs) => {
+            const nowIso = new Date().toISOString();
+            const generated: Handoff[] = pairs.map((pair, idx) => ({
+              id: `collab-${Date.now()}-${idx}`,
+              source: pair.source,
+              target: pair.target,
+              business_id: "collab",
+              at: nowIso,
+            }));
+            setExtraHandoffs((prev) => [...generated, ...prev].slice(0, 20));
+          }}
+          onClose={() => setWorkspaceTool(null)}
+        />
+      )}
+      {showSettings && (
+        <Dialog
+          title="系统与接入"
+          subtitle="这里展示当前实际配置状态。"
+          onClose={() => setShowSettings(false)}
+        >
+          <div className="dialog-body settings-panel">
+            {[
+              [
+                "运行环境",
+                config.mode === "demo"
+                  ? "本地试用 · 含合成示例"
+                  : config.mode === "local"
+                    ? `${activeClassName} · 见芽 OPC 本机工作台`
+                    : "正式环境",
+              ],
+              [
+                "AI分析",
+                config.ai_mode === "live" && config.model_configured
+                  ? `${config.text_model || "模型"} · 已配置，按真实材料验收`
+                  : "人工记录和规则辅助草稿可用",
+              ],
+              [
+                "本地语音",
+                config.asr_enabled
+                  ? "已开启本地转写"
+                  : "待配置，可人工补录原话",
+              ],
+              [
+                "钉钉工作台",
+                config.corp_id
+                  ? "已填写企业信息，待端到端核验"
+                  : "待管理员配置企业内部H5应用",
+              ],
+              ["数据权限", "服务端按班级、角色及幼儿授权状态校验"],
+            ].map(([title, value]) => (
+              <div className="setting-row" key={title}>
+                <ShieldCheck size={18} />
+                <div>
+                  <strong>{title}</strong>
+                  <p>{value}</p>
+                </div>
+              </div>
+            ))}
+            <p className="helper">
+              部署时在服务器的 .env
+              文件填写凭证，并通过管理工具导入班级、教师、幼儿授权和知识原件。操作说明随项目提供。
+            </p>
+          </div>
+        </Dialog>
+      )}
+      {showHelp && (
+        <Dialog
+          title="从一次观察开始"
+          subtitle="把专业判断带回每一天的教育现场。"
+          onClose={() => setShowHelp(false)}
+        >
+          <div className="dialog-body guide">
+            <ol>
+              <li>
+                <b>记录真实发生的行为</b>
+                <p>添加照片、语音、短视频或文字；画面处理后对应幼儿姓名。</p>
+              </li>
+              <li>
+                <b>由AI整理完整故事</b>
+                <p>系统整理原始素材和可用转写，分别生成注意、识别、回应及教学建议。</p>
+              </li>
+              <li>
+                <b>完成专业审核</b>
+                <p>阅读完整结果，发现错误直接修改，最后一次确认本批选中的记录。</p>
+              </li>
+              <li>
+                <b>让支持继续发生</b>
+                <p>确认后的观察与支持计划会自动汇入幼儿个人档案、成长罗盘与班级教研。</p>
+              </li>
+            </ol>
+            <button
+              className="button primary"
+              onClick={() => {
+                setShowHelp(false);
+                setNewRecord(true);
+              }}
+            >
+              <Plus size={17} />
+              开始记录
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {showNotifications && (
+        <Dialog
+          title="等待你的回应"
+          subtitle="未完成的审核和支持计划集中在这里。"
+          onClose={() => setShowNotifications(false)}
+        >
+          <div className="dialog-body notification-list">
+            {dashboard.pending > 0 ? (
+              <button
+                onClick={() => {
+                  setShowNotifications(false);
+                  setFilter("pending");
+                  navigate("records");
+                }}
+              >
+                <FileCheck2 size={22} />
+                <div>
+                  <strong>{dashboard.pending}条观察待处理</strong>
+                  <p>核对材料，完成你的专业回应。</p>
+                </div>
+                <ChevronRight size={18} />
+              </button>
+            ) : (
+              <Empty
+                title="当前没有待办审核"
+                text="所有观察记录已完成审核，新的发现会第一时间出现在这里。"
+              />
+            )}
+          </div>
+        </Dialog>
+      )}
+      {toast && (
+        <div
+          key={toast.message}
+          className={`toast ${toast.error ? "error" : ""} ${page === "office" ? "in-office" : ""}`}
+          role="status"
+        >
+          {toast.error ? <HelpCircle size={18} /> : <CheckCircle2 size={18} />}
+          <span>{toast.message}</span>
+          <button onClick={() => setToast(null)} aria-label="关闭提示">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

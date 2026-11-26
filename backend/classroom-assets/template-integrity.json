@@ -1,0 +1,16 @@
+{
+  "sha256": "a8c6d835cde950b8f75b1ef91ecc1f5279d322d9c559cb713565179d5ecbf039",
+  "parts": {
+    "docProps/core.xml": "2fe432ac91d0db83ec6f57d63f0414c9512054b5ad01a12ca9ef74e9534ed207",
+    "docProps/app.xml": "f4c0eb5c0397fae6956104ae41db882141a48aaeabec3da48ee21b46f17d3d0d",
+    "docProps/custom.xml": "5f2a724d7976c81f1c47393ea2c254f5225497b431ed924c18c9e733ab91e270",
+    "_rels/.rels": "3823de16366678a094490aa4983c96c800dd02d98852331736bf558c1f6ebfcf",
+    "word/_rels/document.xml.rels": "096af0fdf086896e8ec49c5eea3138066af1b8698932c4150b1bf324a6d1d6bb",
+    "word/styles.xml": "d6a3d0605c3f4151004e3ebd5a9aaac7a3dad81ae6779131e13adc8ef4faebc7",
+    "word/fontTable.xml": "ad257591c1ee7246baa53888ad6b4132ce5f6bf8e407c1175c9fee3fe7b92051",
+    "word/theme/theme1.xml": "8c817dba7260b1c6e49fc7937dd857b5f42d834bc8c33769d788ea824cb2c29f",
+    "word/settings.xml": "8492c35a90debec79f19efb83d2e8ef7ceef5de4b3e9e524efd51906711b26c0",
+    "[Content_Types].xml": "4caff8e13423a136e8ed74fa1568e4fe88c6457b97ae567ecfd2f048c21778d4",
+    "word/document.xml": "ff20133a7e1997584fc9798d7803fe4aa0dd5f362f70d51d84d4d3c2070fb3b8"
+  }
+}

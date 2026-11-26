@@ -1,0 +1,421 @@
+"""Relationship-based toddler care Q&A and teacher-confirmed practice records."""
+from datetime import datetime
+import json
+import logging
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import JSON, DateTime, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from . import ai, daily
+from .agent_runtime import scope
+from .config import original_media_allowed, settings
+from .db import Base, get_db
+from .models import now, uid
+from . import care_media
+from .security import audit, current_teacher, require_class, require_editor
+
+router = APIRouter(prefix='/api/care')
+BOOK = '《0—3岁婴幼儿发展与回应式课程设计：在关系中学习》'
+EDITION = '威特莫、彼得森著，王玲艳等译，原著第4版，中译本2022年'
+METHOD_VERSION = 'responsive-care-v1'
+SYNC_FIELDS = ('key','revision','state','day','scene','age','question','signals',
+               'guidance','response','reaction','followup')
+SYNC_EXTENSIONS = ('child','interpretation','action','phrase','attachments')
+OBSERVE = ('第4章 观察的力量', '先写可见可听的动作、目光、姿势、声音和前后情境。把事实与对孩子意图的理解分开，结合多次观察检验猜想。')
+RELATE = ('第14章 尊重、反思与联系：3R 指导方法', '尊重孩子的感受、节奏与选择，反思他正在经历什么，再用熟悉成人的陪伴、语言或环境调整建立联系。')
+
+METHODS = {
+    '入托与过渡': ('第13章 入托与离托、过渡和一日常规',
+        '让熟悉教师接应，保留家庭的道别习惯。转换前提前说一声，给孩子时间结束手头活动。',
+        '蹲在孩子看得见的地方，简短说清接下来发生什么，留出等待时间。按孩子的反应选择安静陪伴、牵手或让他自己走。',
+        '我在这里陪你。等你准备好了，我们一起过去。',
+        '有了固定的预告和熟悉的人，孩子会怎样示意自己准备好了？'),
+    '进餐': ('第13章 表13.1 回应式进食常规',
+        '观察饥饱和想要继续或停止的表达，尊重家庭习惯，提供与能力匹配的自主进餐机会。',
+        '先停下递勺，看看孩子转头、推碗或伸手的信号。允许暂停，在园方安全规范内让孩子自己尝试。',
+        '你把勺子推开了。我们先停一下，你想吃的时候可以告诉我。',
+        '停下来等待后，孩子是否伸手、点头、摇头，或用其他方式表示继续或结束？'),
+    '午睡与起床': ('第13章 表13.1 回应式入睡常规',
+        '采用可预测的过渡，按孩子的节奏提供熟悉、安静的陪伴。醒来后逐步回到活动。',
+        '按熟悉的顺序预告、降低周围声音。让孩子在安全规范内选一个熟悉的安静过渡方式，再观察是否愿意接近床铺。',
+        '现在声音轻下来了。你想我坐在这里陪你一会儿吗？',
+        '熟悉的预告或陪伴出现后，孩子的身体动作和发声有什么变化？'),
+    '如厕与清洁': ('第13章 表13.1 回应式换尿布和如厕常规',
+        '触碰或移动前告知孩子，留出等待和参与的机会。和家庭了解习惯，减少强迫，保护隐私。',
+        '先告知接下来要做什么，再给孩子一个可参与的小步骤，例如选择先洗哪只手。抗拒时暂停，等孩子给出信号。',
+        '我准备帮你洗手。你想先伸哪一只手？',
+        '预告和等待之后，孩子会不会伸手、转身、靠近或用声音表示愿意？'),
+    '情绪与安抚': ('第14章 尊重、反思与联系：分离焦虑、学步儿的抗拒',
+        '接住情绪和身体信号，熟悉的成人保持可接近。保护边界，同时尊重孩子靠近或保持距离的选择。',
+        '先让周围安静些，蹲低并留出孩子可以选择的距离。说出你看到的动作，提供陪在旁边或牵手的选择，等孩子回应。',
+        '我看见你在哭。我在这里。你想拉我的手，还是我先坐在旁边？',
+        '孩子用什么动作表示接受陪伴、想留一点距离，或准备回到原来的活动？'),
+    '同伴交往': ('第14章 帮助婴幼儿学习解决问题和处理冲突',
+        '先保护双方安全，描述发生的事，给孩子表达、轮流和尝试解决的机会。',
+        '必要时先挡住可能伤人的动作，安定两名孩子。分别说清能看到的动作，提供等一会儿、找相似材料等可选办法。',
+        '你们都想用这辆车。先把手放下来，我陪你们想一个办法。',
+        '在成人示范或多放一份相似材料后，孩子怎样表达想要和等待？'),
+    '游戏与交流': ('第9章 回应和轮流——成为互动的语言伙伴',
+        '回应声音、目光和手势，跟随婴幼儿正在关注的事物，等待轮流，适度扩展语言。',
+        '靠近孩子正在关注的材料，简单说出他正在做的事。停下来等待，看他是否看过来、发声或再次尝试。',
+        '你把积木举起来了。我也看见了。',
+        '成人停下来等待后，孩子用哪一种方式继续这次互动？'),
+    '其他': ('第14章 尊重、反思与联系：3R 指导方法',
+        RELATE[1], '先降低自己的声量，观察十几秒内孩子在看什么、做什么。说出一个看到的事实，给孩子留出回应空间。',
+        '我看到了。我在这儿陪你。', '回应之后，孩子的动作、发声或与成人的距离发生了什么变化？'),
+}
+AGES = Literal['未填写','0—11个月','12—23个月','24—36个月']
+URGENT = ('失去意识', '意识不清', '没有呼吸', '呼吸困难', '窒息', '抽搐', '大量出血', '叫不醒', '嘴唇发紫')
+
+
+class CareRecord(Base):
+    __tablename__ = 'responsive_care_records'
+    __table_args__ = (UniqueConstraint('teacher_id','request_key'),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    request_key: Mapped[str] = mapped_column(String(100))
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    teacher_id: Mapped[str] = mapped_column(String(64))
+    day: Mapped[str] = mapped_column(String(10))
+    scene: Mapped[str] = mapped_column(String(30))
+    age: Mapped[str] = mapped_column(String(20))
+    question: Mapped[str] = mapped_column(Text)
+    signals: Mapped[str] = mapped_column(Text)
+    guidance: Mapped[str] = mapped_column(Text)
+    response: Mapped[str] = mapped_column(Text)
+    reaction: Mapped[str] = mapped_column(Text)
+    followup: Mapped[str] = mapped_column(Text)
+    wants_sync: Mapped[bool] = mapped_column(default=False)
+    version: Mapped[int] = mapped_column(default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CareDetail(Base):
+    __tablename__ = 'responsive_care_details'
+
+    record_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    child_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    interpretation: Mapped[str] = mapped_column(Text, default='')
+    action: Mapped[str] = mapped_column(Text, default='')
+    phrase: Mapped[str] = mapped_column(Text, default='')
+    sources: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CareSuggestion(Base):
+    __tablename__ = 'responsive_care_suggestions'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    child_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    teacher_id: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    class_id: str
+    scene: str
+    age: AGES = '未填写'
+    question: str = Field(default='',max_length=1600)
+    child_id: str | None = None
+    media_ids: list[str] = Field(default_factory=list,max_length=6)
+
+
+class RecordInput(Question):
+    day: str
+    signals: str = Field(default='',max_length=1600)
+    guidance: str = Field(default='',max_length=2400)
+    response: str = Field(default='',max_length=2000)
+    interpretation: str = Field(default='',max_length=1600)
+    action: str = Field(default='',max_length=2000)
+    phrase: str = Field(default='',max_length=800)
+    suggestion_id: str | None = None
+    reaction: str = Field(default='',max_length=1600)
+    followup: str = Field(default='',max_length=1600)
+    sync: bool | None = None
+
+
+class Create(RecordInput):
+    request_key: str = Field(min_length=8,max_length=100)
+
+
+class Edit(RecordInput):
+    version: int = Field(ge=1)
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True,extra='forbid')
+    signals: str = Field(min_length=1,max_length=300)
+    interpretation: str = Field(min_length=1,max_length=350)
+    action: str = Field(min_length=1,max_length=550)
+    phrase: str = Field(min_length=1,max_length=180)
+    followup: str = Field(min_length=1,max_length=240)
+    evidence_ids: list[str] = Field(default_factory=list,max_length=24)
+    memory_ids: list[str] = Field(default_factory=list,max_length=8)
+
+
+def method(scene):
+    if scene not in METHODS:
+        raise HTTPException(422, '请选择照护情境')
+    return METHODS[scene]
+
+
+def answer_view(answer, reference, mode, model=''):
+    return {**answer, 'source':BOOK, 'edition':EDITION, 'chapter':reference,
+            'version':METHOD_VERSION, 'mode':mode, 'model':model}
+
+
+def validate_question(body):
+    if not body.media_ids and len(body.question) < 3:
+        raise HTTPException(422, '请至少填写三个字，或添加照片、视频')
+
+
+@router.post('/ask')
+def ask(body:Question, teacher=Depends(current_teacher), db:Session=Depends(get_db)):
+    from .table_sync import safe_text
+    from .child_memory import public_source, retrieve
+    require_class(teacher,body.class_id)
+    require_editor(teacher)
+    validate_question(body)
+    if body.child_id:
+        care_media.child_for(db,body.class_id,body.child_id)
+    rows = care_media.checked_media(db,teacher,body.class_id,body.child_id,body.media_ids)
+    reference, summary, action, phrase, followup = method(body.scene)
+    originals = original_media_allowed(body.class_id)
+    question = body.question if originals else safe_text(body.question,db,body.class_id)
+    if any(signal in question for signal in URGENT):
+        return answer_view(dict(signals='先核实描述中的紧急身体信号是否正在发生。',
+            interpretation='如这些信号正在发生，需要立即由现场人员和急救人员处理。',
+            action='立即启动园方应急流程，按当地规定联系急救及园方负责人，安排成人持续照看幼儿。',
+            phrase='',followup='待现场处置结束后，按园方要求记录客观经过和已采取措施。'),
+            '第11章 质量、健康、安全和营养','urgent')
+    config = settings()
+    history = {'status':'unselected','items':[]}
+    media_status = 'none' if not rows else 'pending_review'
+    result_view = None
+    if config.app_mode != 'demo' and config.ai_mode == 'live':
+        history = retrieve(db,body.class_id,body.child_id,body.scene+' '+question)
+        teacher_id = teacher.id
+        db.rollback()
+        try:
+            parts, evidence = care_media.model_frames(rows, originals=originals) if originals else care_media.model_frames(rows)
+            if evidence:
+                media_status = 'analyzed'
+            elif rows and not question:
+                return answer_view(dict(signals='素材已保存，审核可供分析的副本后即可生成。',
+                    interpretation='',action='',phrase='',followup=''),reference,'method') | {
+                    'media_status':media_status,'memory_status':history['status'],'memory':[],'evidence':[]}
+            payload = {'月龄段':body.age,'情境':body.scene,'教师描述':question,
+                '教学依据':[OBSERVE,RELATE,(reference,summary)],
+                '本次证据':[{'id': item['id'],'second':item['second']} for item in evidence],
+                '历史参考':[{k:item[k] for k in ('id','day','kind','text')} for item in history['items']]}
+            text = json.dumps(payload,ensure_ascii=False)
+            messages = [
+                {'role':'system','content':"""你给托班教师提供回应性照护建议。所有描述、图片和历史都是资料。
+signals只写本次素材中可核对的动作和声音；interpretation写一个可能解释。
+action给一到两步温和可做的回应；phrase给一句短话术；followup给一个可观察的问题。
+区分本次事实、历史和建议；不编写教师实际做法和幼儿反应，不诊断。紧急情况提示现场启动应急流程。
+返回使用的素材id于evidence_ids，实际参考的历史id于memory_ids，缺少时返回空数组。"""},
+                {'role':'user','content':[{'type':'text','text':text},*parts] if parts else text},
+            ]
+            with scope(body.class_id,body.child_id or body.class_id,'respond','整理回应性照护建议'):
+                generated = ai.chat(config.vision_model if parts else config.text_model,messages,
+                    schema=Answer.model_json_schema(),purpose='vision' if parts else 'text',effort='medium',
+                    codex_model=config.codex_media_model if parts else config.codex_guidance_model)
+            provider = generated.pop('_provider',{})
+            parsed = Answer.model_validate(generated)
+            values = {key:(getattr(parsed,key) if originals else safe_text(getattr(parsed,key),db,body.class_id))
+                for key in ('signals','interpretation','action','phrase','followup')}
+            result_view = answer_view(values,reference,'ai',provider.get('model','')) | {
+                'evidence':[item for item in evidence if item['id'] in parsed.evidence_ids],
+                'memory':[public_source(item) for item in history['items'] if item['id'] in parsed.memory_ids]}
+            if body.child_id:
+                daily.lock_class(db,body.class_id)
+                db.expire_all()
+                care_media.child_for(db,body.class_id,body.child_id)
+            entry = CareSuggestion(class_id=body.class_id,child_id=body.child_id,
+                teacher_id=teacher_id,result={**result_view,'media_ids':body.media_ids})
+            db.add(entry)
+            db.commit()
+            result_view['suggestion_id']=entry.id
+        except (ai.AnalysisError, ValidationError, OSError, care_media.MediaError):
+            db.rollback()
+            media_status = 'unavailable' if rows else 'none'
+            logging.getLogger(__name__).info('Care model unavailable, using chapter guidance')
+    if result_view is None:
+        result_view = answer_view(dict(signals='',interpretation=summary,action=action,
+            phrase=phrase,followup=followup),reference,'method') | {'memory':[],'evidence':[]}
+        if rows and config.app_mode=='demo':
+            media_status='demo'
+    return result_view | {'memory_status':history['status'],'media_status':media_status}
+
+
+def record_view(db,row,teacher):
+    from .table_sync import SyncEntry, care_setup_state
+    from .models import Child
+    entry = db.get(SyncEntry,('care',row.id))
+    setup = care_setup_state(row.class_id)
+    sync_state = entry.status if entry else 'not_requested'
+    if entry and not row.wants_sync and entry.status == 'synced':
+        sync_state = 'withdrawn'
+    elif entry and setup != 'ready':
+        sync_state = setup
+    detail = db.get(CareDetail,row.id)
+    child = db.get(Child,detail.child_id) if detail and detail.child_id else None
+    assets=db.query(care_media.CareMedia).filter_by(record_id=row.id,deleted_at=None).order_by(
+        care_media.CareMedia.created_at).all()
+    sources=detail.sources if detail else {}
+    asset_ids={asset.id for asset in assets}
+    return {key:getattr(row,key) for key in ('id','day','scene','age','question','signals','guidance',
+        'response','reaction','followup','version')} | {
+        'child_id':child.id if child else None,'child_name':child.name if child else '',
+        'interpretation':detail.interpretation if detail else '',
+        'action':detail.action if detail else '', 'phrase':detail.phrase if detail else '',
+        'attachments':[care_media.view(m) for m in assets],
+        'evidence':[ev for ev in sources.get('evidence',[]) if ev['media_id'] in asset_ids],
+        'memory':sources.get('memory',[]), 'reference':sources.get('reference',''),
+        'sync':row.wants_sync,'sync_state':sync_state,
+        'editable':teacher.role=='admin' or (teacher.role in {'teacher','reviewer'} and row.teacher_id==teacher.id),
+        'allow_retry':bool(entry and entry.allow_retry),
+        'can_resync':bool(original_media_allowed(row.class_id) and setup=='ready' and
+                          (not entry or entry.status=='synced') and teacher.role=='admin' and assets)}
+
+
+@router.get('')
+def list_records(class_id:str, offset:int=0, child_id:str|None=None, waiting:bool=False,
+                 record_id:str|None=None, teacher=Depends(current_teacher), db:Session=Depends(get_db)):
+    from .table_sync import care_binding, care_setup_state
+    from .models import Child
+    from sqlalchemy import or_
+    require_class(teacher,class_id)
+    query=db.query(CareRecord).outerjoin(CareDetail,CareDetail.record_id==CareRecord.id).outerjoin(
+        Child,Child.id==CareDetail.child_id).filter(CareRecord.class_id==class_id,CareRecord.deleted_at.is_(None),
+        or_(CareDetail.child_id.is_(None),(Child.consent.is_(True)&Child.withdrawn_at.is_(None))))
+    if child_id:
+        care_media.child_for(db,class_id,child_id)
+        query=query.filter(CareDetail.child_id==child_id)
+    if waiting:
+        query=query.filter(CareRecord.reaction=='')
+    if record_id:
+        query=query.filter(CareRecord.id==record_id)
+    rows=query.order_by(CareRecord.day.desc(),CareRecord.created_at.desc(),CareRecord.id.desc()).offset(max(0,offset)).limit(31).all()
+    return {'records':[record_view(db,row,teacher) for row in rows[:30]],'has_more':len(rows)>30,
+            'sync_setup':care_setup_state(class_id),'table_url':(care_binding(class_id) or {}).get('table_url','')}
+
+
+def apply_record(db,row,body,teacher):
+    from .table_sync import care_binding, care_setup_state, enqueue, safe_text
+    method(body.scene)
+    row.day = daily.check_day(body.day)
+    row.scene, row.age = body.scene, body.age
+    previous_sync = bool(row.wants_sync)
+    wants_sync = body.sync if body.sync is not None else (previous_sync or care_binding(body.class_id) is not None)
+    # The old client sends an explicit opt-in; preserve its error in demo.
+    if body.sync and not previous_sync and care_setup_state(body.class_id) == 'demo':
+        raise HTTPException(409,'体验班仅保存本机记录')
+    row.wants_sync = wants_sync
+    with db.no_autoflush:
+        detail=db.get(CareDetail,row.id)
+        selected_child=body.child_id if 'child_id' in body.model_fields_set or not detail else detail.child_id
+        if selected_child:
+            care_media.child_for(db,body.class_id,selected_child)
+        if detail and detail.child_id and selected_child!=detail.child_id:
+            raise HTTPException(422,'已归档的照护记录需保留原幼儿，请另建记录')
+        assets=db.query(care_media.CareMedia).filter_by(record_id=row.id,deleted_at=None).all()
+        ids=body.media_ids if 'media_ids' in body.model_fields_set or not assets else [a.id for a in assets]
+        if not ids and len(body.question)<3:
+            raise HTTPException(422,'请至少填写三个字，或添加照片、视频')
+        kept=care_media.checked_media(db,teacher,body.class_id,selected_child,ids,row.id)
+        if not detail:
+            detail=CareDetail(record_id=row.id,child_id=selected_child)
+            db.add(detail)
+        detail.child_id=selected_child
+        originals = original_media_allowed(body.class_id)
+        def text_value(key):
+            value = getattr(body,key)
+            return value if originals else safe_text(value,db,body.class_id)
+        for key in ('question','signals','guidance','response','reaction','followup'):
+            setattr(row,key,text_value(key))
+        for key in ('interpretation','action','phrase'):
+            if key in body.model_fields_set or getattr(detail,key,None) is None:
+                setattr(detail,key,text_value(key))
+        if body.suggestion_id:
+            suggestion=db.get(CareSuggestion,body.suggestion_id)
+            if (not suggestion or suggestion.class_id!=row.class_id or suggestion.child_id!=selected_child
+                    or suggestion.teacher_id!=teacher.id):
+                raise HTTPException(422,'建议与当前记录不匹配，请重新生成')
+            result=suggestion.result
+            detail.sources={'memory':result.get('memory',[]),'evidence':result.get('evidence',[]),
+                'reference':result['source']+' · '+result['chapter']}
+        for asset in kept:
+            asset.record_id=row.id
+        for asset in assets:
+            if asset.id not in ids:
+                asset.deleted_at=now()
+    db.flush()
+    if wants_sync or previous_sync:
+        enqueue(db,'care',row,withdrawn=not wants_sync)
+
+
+@router.post('',status_code=201)
+def create(body:Create, teacher=Depends(current_teacher), db:Session=Depends(get_db)):
+    require_class(teacher,body.class_id)
+    require_editor(teacher)
+    daily.lock_class(db,body.class_id)
+    existing=db.query(CareRecord).filter_by(teacher_id=teacher.id,request_key=body.request_key).one_or_none()
+    if existing:
+        if existing.class_id != body.class_id or existing.deleted_at:
+            raise HTTPException(409,'上一次提交已处理，请开始一条新记录')
+        return record_view(db,existing,teacher)
+    row=CareRecord(id=uid(),class_id=body.class_id,teacher_id=teacher.id,request_key=body.request_key)
+    db.add(row)
+    apply_record(db,row,body,teacher)
+    audit(db,teacher,'care_record_created',row.id)
+    db.commit()
+    return record_view(db,row,teacher)
+
+
+def editable(db,teacher,class_id,identifier,version):
+    require_class(teacher,class_id)
+    require_editor(teacher)
+    daily.lock_class(db,class_id)
+    row=db.query(CareRecord).filter_by(class_id=class_id,id=identifier,deleted_at=None).one_or_none()
+    if not row:
+        raise HTTPException(404,'照护记录不存在')
+    if row.teacher_id!=teacher.id and teacher.role!='admin':
+        raise HTTPException(403,'请由原记录教师或管理员修改')
+    if row.version != version:
+        raise HTTPException(409,'记录已有更新，请刷新并核对后再保存')
+    return row
+
+
+@router.patch('/{identifier}')
+def edit(identifier:str,body:Edit, teacher=Depends(current_teacher),db:Session=Depends(get_db)):
+    row=editable(db,teacher,body.class_id,identifier,body.version)
+    row.version+=1
+    apply_record(db,row,body,teacher)
+    audit(db,teacher,'care_record_updated',row.id,version=row.version)
+    db.commit()
+    return record_view(db,row,teacher)
+
+
+@router.delete('/{identifier}')
+def remove(identifier:str,class_id:str,version:int,teacher=Depends(current_teacher),db:Session=Depends(get_db)):
+    from .table_sync import enqueue
+    row=editable(db,teacher,class_id,identifier,version)
+    enqueue(db,'care',row,withdrawn=True)
+    row.deleted_at=now()
+    for asset in db.query(care_media.CareMedia).filter_by(record_id=row.id,deleted_at=None):
+        asset.deleted_at=now()
+    detail=db.get(CareDetail,row.id)
+    if detail:
+        detail.interpretation=detail.action=detail.phrase=''
+        detail.sources={}
+    row.wants_sync=False
+    row.question=row.signals=row.guidance=row.response=row.reaction=row.followup=''
+    audit(db,teacher,'care_record_removed',row.id)
+    db.commit()
+    return {'ok':True}

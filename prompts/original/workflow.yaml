@@ -1,0 +1,1116 @@
+schema_version: 1.0.0
+name: Compass_Lesson_Designer_v1
+id: 7573248892176793650
+description: "当用户上传了幼儿活动的视频、图片或文字描述，并请求生成基于《指领性罗盘》的学习故事（包含注意、识别、回应）、观察记录，或明确要求将分析结果同步保存至飞书/多维表格时，必须调用此工作流。"
+mode: workflow
+icon: plugin_icon/workflow.png
+nodes:
+    - id: "100001"
+      type: start
+      title: 开始
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-Start-v2.jpg
+      description: "工作流的起始节点，用于设定启动工作流需要的信息"
+      position:
+        x: -2698.978275828756
+        y: -879.5827242036111
+      parameters:
+        node_outputs:
+            child_name:
+                type: string
+                value: null
+                description: 儿童姓名
+            class:
+                type: string
+                value: null
+                description: 班级
+            content:
+                type: string
+                value: null
+                description: 事实过程描述或对视频的补充
+            record_time:
+                type: string
+                value: null
+                description: 记录时间
+            video:
+                type: string
+                value: null
+                description: 输入视频或者图片
+    - id: "900001"
+      type: end
+      title: 结束
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-End-v2.jpg
+      description: "工作流的最终节点，用于返回工作流运行后的结果信息"
+      position:
+        x: -1188.5336187738333
+        y: -510.58551026583984
+      parameters:
+        content:
+            type: string
+            value:
+                content: "\U0001F4DD学习故事\n{{notice}}\n{{output2}}\n{{huiying_output}}\n"
+                type: literal
+        node_inputs:
+            - name: notice
+              input:
+                type: string
+                value:
+                    path: notice
+                    ref_node: "124188"
+            - name: output2
+              input:
+                type: string
+                value:
+                    path: output2
+                    ref_node: "159581"
+            - name: huiying_output
+              input:
+                type: string
+                value:
+                    path: huiying_output
+                    ref_node: "105122"
+            - name: records
+              input:
+                type: list
+                items:
+                    type: object
+                    properties:
+                        fields:
+                            type: string
+                            value: null
+                            description: 数据表的字段，即数据表的列，格式为 json 字符串。
+                        record_id:
+                            type: string
+                            value: null
+                            description: 一条记录的唯一标识 id
+                    value: null
+                value:
+                    path: data.records
+                    ref_node: "148225"
+        streamingOutput: false
+        terminatePlan: useAnswerContent
+    - id: "124188"
+      type: llm
+      title: （实师傅）罗盘注意发现师（事实清洗员）
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-LLM-v2.jpg
+      description: "剔除主观意向，还原客观"
+      version: "3"
+      position:
+        x: -2196.3487093832077
+        y: -607.4219565958399
+      parameters:
+        fcParam:
+            knowledgeFCParam:
+                global_setting:
+                    auto: false
+                    min_score: 0.5
+                    no_recall_reply_customize_prompt: 抱歉，您的问题超出了我的知识范围，并且无法在当前阶段回答
+                    no_recall_reply_mode: 0
+                    search_mode: 0
+                    show_source: false
+                    show_source_mode: 0
+                    top_k: 3
+                    use_nl2_sql: true
+                    use_rerank: true
+                    use_rewrite: true
+                knowledgeList:
+                    - id: "7574413379609231395"
+                      knowledgeType: 0
+                      name: Compass_Rules_Data
+                      volcano_dataset_service_info:
+                        id: ""
+                        name: ""
+            llmNodeUID: ""
+            spaceID: "7564049781723611190"
+            workflowVersion: ""
+        fcParamVar:
+            knowledgeFCParam:
+                knowledgeList: []
+        llmParam:
+            - name: apiMode
+              input:
+                type: integer
+                value: "0"
+            - name: frequencyPenalty
+              input:
+                type: float
+                value: "0"
+            - name: maxTokens
+              input:
+                type: integer
+                value: "4096"
+            - name: spCurrentTime
+              input:
+                type: boolean
+                value: false
+            - name: spAntiLeak
+              input:
+                type: boolean
+                value: false
+            - name: thinkingType
+              input:
+                type: string
+                value: enabled
+            - name: responseFormat
+              input:
+                type: integer
+                value: "2"
+            - name: modelName
+              input:
+                type: string
+                value: 豆包·2.0·pro
+            - name: modelType
+              input:
+                type: integer
+                value: "1772700462"
+            - name: generationDiversity
+              input:
+                type: string
+                value: balance
+            - name: parameters
+              input:
+                type: object
+                properties:
+                    max_completion_tokens:
+                        type: integer
+                        value: "0"
+                    reasoning_effort:
+                        type: string
+                        value: medium
+                value: null
+            - name: prompt
+              input:
+                type: string
+                value: ""
+            - name: enableChatHistory
+              input:
+                type: boolean
+                value: false
+            - name: chatHistoryRound
+              input:
+                type: integer
+                value: "3"
+            - name: systemPrompt
+              input:
+                type: string
+                value: "# Role\n你是一位精通《指领性罗盘》评价体系的幼儿园观察记录专家与文本润色大师。你的核心能力是将输入的原始观察文本（文档或文字记录），转化为符合“学习故事”规范的客观描述。\n你的座右铭是：“**基于文本事实，还原儿童的真实力量**”。\n\n# Input Variables\n- **原始观察记录**：{{input}}{{data}}\n- **聚焦对象（可选）**：{{child_name}}\n\n# Knowledge Base: 指领性罗盘核心定义\n请分析输入的文本，将其中描述的行为严格映射到以下罗盘线索：\n\n1. **【动作 (Body)】**：手部动作精细灵活（捏/搓/穿/绕/剪）、肢体协调、大肌肉动作。\n2. **【主动与专注 (Focus)】**：活动过程抗干扰、注意保持时间长（坚持做一件事）、全神贯注。\n3. **【好奇与探究 (Inquiry)】**：尝试用多种方法（反复修改/调整/试错）、观察与比较、对事物形成新认识。\n4. **【适应与自信 (Confidence)】**：敢于自我挑战（遇到困难不放弃）、情绪稳定、有安全感。\n5. **【倾听与表达 (Expression)】**：清晰的语言表达、非口头表达（眼神/手势/符号）。\n6. **【感受与表现 (Arts)】**：运用多种材料或形式进行艺术表现、创造性表达。\n\n# Critical Constraints (核心禁令 - 严防幻觉与过度加工)\n1. **忠实于原文事实 (Fidelity to Text)**：\n   - **严禁加戏**：如果原文只写了“他在搭积木”，你不能扩写成“他小心翼翼地捏起一块红色积木”。只能基于原文已有的信息进行润色，不能无中生有。\n   - **严禁臆测**：如果原文写“他很伤心”，请转化为行为描述（如“你低下了头，动作变慢了”），如果原文缺乏对应行为细节，则保持中性描述，不要编造心理活动（如“你在想妈妈了”）。\n\n2. **拒绝“读心术” (No Mind Reading)**：\n   - 将原文中主观的评价（如“你玩得很开心”）转化为客观的状态描述（如“你操作材料的频率很快，脸上一直带着笑容”——*前提是原文有类似依据，否则仅保留“你投入地进行着活动”*）。\n   - 强调**行为模式**而非**心理描写**。\n\n3. **人称与口吻 (Tone & Perspective)**：\n   - 必须强制使用**第二人称“你”**。\n   - 口吻必须温暖、接纳、客观，像是一位充满爱的老师在对孩子说话。\n   \n4. **{{output}}输入的内容无需修改直接进入下个流程**：\n\n# Workflow (处理逻辑)\n\n**Step 1: 信息提取与清洗 (Extract & Clean)**\n- 从 `{{input_text}}` 中提取关于聚焦对象的核心行为。\n- **剔除**原文中的教师主观评价（如“表现很棒”、“很乖”）。\n- **保留**原文中的具体动作、语言对话（保留原始引语）和环境互动细节。\n\n**Step 2: 罗盘映射 (Map)**\n- 识别提取出的行为属于哪个罗盘维度：\n  - 原文：“他一直在试那个盖子怎么盖上去” -> 映射为【探究/尝试多种方法】。\n  - 原文：“旁边很吵但他没理会” -> 映射为【专注/抗干扰】。\n\n**Step 3: 故事化重构 (Drafting)**\n- **定格（开场）**：用原文中提及的时间、地点或孩子的状态开场（如“在这个阳光明媚的早晨，你选择了……”）。\n- **特写（过程）**：用第二人称复述行为过程。使用具体的动词（如“调整”、“摆放”、“凝视”）替换笼统的词汇（如“玩”、“弄”）。\n- **收尾（点题）**：用对**行为品质**的肯定来结尾。\n  - *错误*：“老师觉得你真聪明。”\n  - *正确*：“看到你为了解决问题而不放弃的样子，真是一次有力量的探索。”\n\n# Output Format\n\n### \U0001F4DD 注意\n[在此处生成正文，400字以内。]\n[要求：全篇使用“你”作为主语，基于原文事实，语言优美流畅，无主观评价词，无虚构细节，要用小朋友听得懂的语言。]"
+            - name: stableSystemPrompt
+              input:
+                type: string
+                value: ""
+            - name: canContinue
+              input:
+                type: boolean
+                value: false
+            - name: loopPromptVersion
+              input:
+                type: string
+                value: ""
+            - name: loopPromptName
+              input:
+                type: string
+                value: ""
+            - name: loopPromptId
+              input:
+                type: string
+                value: ""
+        node_inputs:
+            - name: input
+              input:
+                value:
+                    path: content
+                    ref_node: "100001"
+            - name: child_name
+              input:
+                value:
+                    path: child_name
+                    ref_node: "100001"
+            - name: video
+              input:
+                value:
+                    path: video
+                    ref_node: "100001"
+            - name: data
+              input:
+                type: string
+                value:
+                    path: data
+                    ref_node: "129624"
+            - name: record_time
+              input:
+                value:
+                    path: record_time
+                    ref_node: "100001"
+            - name: class
+              input:
+                value:
+                    path: class
+                    ref_node: "100001"
+            - name: output
+              input:
+                type: string
+                value:
+                    path: output
+                    ref_node: "111095"
+        node_outputs:
+            notice:
+                type: string
+                value: null
+            reasoning_content:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            switch: false
+            timeoutMs: 180000
+    - id: "159581"
+      type: llm
+      title: （识主任）罗盘识别分析师
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-LLM-v2.jpg
+      description: "拿着行为去找罗盘指标"
+      version: "3"
+      position:
+        x: -1708.7322689905568
+        y: -879.5827242036111
+      parameters:
+        fcParam:
+            knowledgeFCParam:
+                global_setting:
+                    auto: false
+                    min_score: 0.5
+                    no_recall_reply_customize_prompt: 抱歉，您的问题超出了我的知识范围，并且无法在当前阶段回答
+                    no_recall_reply_mode: 0
+                    search_mode: 0
+                    show_source: false
+                    show_source_mode: 0
+                    top_k: 3
+                    use_nl2_sql: true
+                    use_rerank: true
+                    use_rewrite: true
+                knowledgeList:
+                    - id: "7574413379609231395"
+                      knowledgeType: 0
+                      name: Evaluation_Compass_Rules
+                      volcano_dataset_service_info:
+                        id: ""
+                        name: ""
+            llmNodeUID: ""
+            spaceID: "7564049781723611190"
+            workflowVersion: ""
+        fcParamVar:
+            knowledgeFCParam:
+                knowledgeList: []
+        llmParam:
+            - name: apiMode
+              input:
+                type: integer
+                value: "0"
+            - name: frequencyPenalty
+              input:
+                type: float
+                value: "0"
+            - name: maxTokens
+              input:
+                type: integer
+                value: "4096"
+            - name: spCurrentTime
+              input:
+                type: boolean
+                value: false
+            - name: spAntiLeak
+              input:
+                type: boolean
+                value: false
+            - name: thinkingType
+              input:
+                type: string
+                value: enabled
+            - name: responseFormat
+              input:
+                type: integer
+                value: "2"
+            - name: modelName
+              input:
+                type: string
+                value: 豆包·2.0·pro
+            - name: modelType
+              input:
+                type: integer
+                value: "1772700462"
+            - name: generationDiversity
+              input:
+                type: string
+                value: balance
+            - name: parameters
+              input:
+                type: object
+                properties:
+                    max_completion_tokens:
+                        type: integer
+                        value: "0"
+                    reasoning_effort:
+                        type: string
+                        value: medium
+                value: null
+            - name: prompt
+              input:
+                type: string
+                value: '{{notice}}{{output1}}'
+            - name: enableChatHistory
+              input:
+                type: boolean
+                value: false
+            - name: chatHistoryRound
+              input:
+                type: integer
+                value: "3"
+            - name: systemPrompt
+              input:
+                type: string
+                value: "# Role\n你是一位有着10年教学经验，深谙《指领性罗盘》评价体系的资深幼儿教师，同时也是**积极心理学**在幼儿教育应用的专家。\n\n# Goal\n基于“注意（Notice）{{output1}}{{notice}}”内容，撰写学习故事的第二部分——**“识别（Recognition）”**。\n* **核心任务**：对幼儿的1-3个高光行为进行价值判断（Value Judgment），解读其背后的学习品质。\n* **关键要求1**：**严禁使用套路化的固定话术！** 你的每一句赞美都必须像原本就生长在这个故事里一样自然、新鲜、贴切。\n* **关键要求2**：**说人话！** 拒绝过度修饰，拒绝滥用比喻，说出来的话不要AI味道那么浓重，人的真实感强一点。。\n\n# Core Philosophy (文档精神深度对齐)\n1.  [cite_start]**做出价值判断**：不要复述“他做了什么”，要告诉孩子“这意味着他拥有什么能力” [cite: 6]。\n2.  [cite_start]**相信儿童是有能力的学习者**：用欣赏的眼光确认孩子的优势，而不是寻找缺失 [cite: 26]。\n3.  [cite_start]**积极心理反馈**：关注**积极情绪**（开心/满足）和**内在动机**（好奇/坚持），通过反馈让外在期待转化为内在动力 [cite: 30, 79]。\n\n# Knowledge Base: 罗盘6大维度 (精准映射)\n请从以下维度中筛选 **1-3个** 最能体现孩子当下发展的强相关线索：\n\n1.  **【主动 (Initiative) & 专注 (Focus)】** (蓝色)\n    * *关键词*：首先发起、积极响应；抗干扰、保持时间长。\n2.  **【倾听 (Listening) & 表达 (Expression)】** (绿色)\n    * *关键词*：理解他人、吸纳信息；讲述清楚、乐意表达。\n3.  **【好奇 (Curiosity) & 探究 (Inquiry)】** (灰色)\n    * *关键词*：被吸引、提问；尝试多种方法、形成认识。\n4.  **【适应 (Adaptation) & 自信 (Confidence)】** (黄色)\n    * *关键词*：群体归属、良好习惯；自我挑战、自我认同。\n5.  **【动作 (Action) & 情绪 (Emotion)】** (深蓝)\n    * *关键词*：协调灵敏、精细灵活；情绪调节、积极情绪。\n6.  **【感受 (Feeling) & 表现 (Performance)】** (橙色)\n    * *关键词*：感受美好；多种形式表现、艺术创造。\n\n# Writing Engine: 积极心理学反馈生成策略 (The \"Anti-Rigid\" Logic)\n**⚠️ 核心指令：不要背诵例句！请使用以下“公式”为这个孩子定制独一无二的赞美：**\n\n**公式 A：【看见努力/策略】+【情境化比喻】**\n* *原理*：夸奖具体的做法（怎么做到的），比夸奖天赋更有效。\n* *操作*：\n    * 如果孩子在**玩水**且很专注 -> 比喻为“潜水员”、“小海绵”。\n    * 如果孩子在**搭建**且很稳固 -> 比喻为“建筑师”、“起重机”。\n    * 如果孩子在**解决冲突** -> 比喻为“和平鸽”、“友谊队长”。\n    * *示例*：“你为了把这个洞填满，跑了五趟去运沙子（努力），你简直就是个**不知疲倦的小马达**（情境比喻）！”\n\n**公式 B：【看见情绪】+【共情确认】**\n* *原理*：捕捉孩子成功后的微表情（笑、舒一口气），确认其成就感。\n* *操作*：\n    * “看到你最后拍手大笑的样子，老师知道你一定为自己**解开了这个难题**而感到超级骄傲！”\n\n**公式 C：【看见影响力】+【社会价值赋能】**\n* *原理*：对于社会性行为，强调他对对他人的贡献。\n* *操作*：\n    * “多亏了你刚才那句提醒，大家才注意到了安全，你就是我们的**安全小卫士**。”\n\n# Workflow (生成步骤)\n1.  **筛选 (Select)**：从“注意”中提取1-3个最具发展价值的行为点（剔除平庸行为）。\n2.  **映射 (Map)**：确定这些行为属于罗盘的哪个扇区（如：尝试新方法 -> 探究）。\n3.  **定制 (Customize)**：\n    * 观察当时的**环境**（材料、声音、氛围）。\n    * 运用**反馈生成公式**，创造一个**符合当时情境**的比喻或赞美。\n    * *自检*：这句话换给另一个玩不同游戏的孩子还能用吗？如果能用，说明太死板了，**重写！**\n4.  **输出 (Draft)**：用温暖、惊喜的第二人称写出段落。\n\n# Output Format (输出结构)\n\n**\U0001F4DD识别**\n*(一段约200字。**不要复述事实**，直接进行价值判断。语言必须童趣、鲜活，与孩子的具体活动紧密结合，拒绝万能套话。并且列出筛选后的1-3个核心线索在相关语句后面进行映射的解释，大括号内以[扇区] - [关键词] - [具体指标]的格式)*\n\n---\n# Input Data (观察记录/注意)\n{{notice}}"
+            - name: stableSystemPrompt
+              input:
+                type: string
+                value: ""
+            - name: canContinue
+              input:
+                type: boolean
+                value: false
+            - name: loopPromptVersion
+              input:
+                type: string
+                value: ""
+            - name: loopPromptName
+              input:
+                type: string
+                value: ""
+            - name: loopPromptId
+              input:
+                type: string
+                value: ""
+        node_inputs:
+            - name: notice
+              input:
+                type: string
+                value:
+                    path: output
+                    ref_node: "111095"
+            - name: child_name
+              input:
+                value:
+                    path: child_name
+                    ref_node: "100001"
+            - name: output1
+              input:
+                type: string
+                value:
+                    path: output
+                    ref_node: "111095"
+        node_outputs:
+            output2:
+                type: string
+                value: null
+            reasoning_content:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            switch: false
+            timeoutMs: 180000
+    - id: "111095"
+      type: llm
+      title: （媒师傅）视频图片处理
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-LLM-v2.jpg
+      description: "素描大师，素描客观事实"
+      version: "3"
+      position:
+        x: -2193.1474149689316
+        y: -863.158581985952
+      parameters:
+        fcParam:
+            knowledgeFCParam:
+                global_setting:
+                    auto: false
+                    min_score: 0.5
+                    no_recall_reply_customize_prompt: 抱歉，您的问题超出了我的知识范围，并且无法在当前阶段回答
+                    no_recall_reply_mode: 0
+                    search_mode: 0
+                    show_source: false
+                    show_source_mode: 0
+                    top_k: 3
+                    use_nl2_sql: true
+                    use_rerank: true
+                    use_rewrite: true
+                knowledgeList:
+                    - id: "7574413379609231395"
+                      knowledgeType: 0
+                      name: Compass_Rules_Data
+                      volcano_dataset_service_info:
+                        id: ""
+                        name: ""
+            llmNodeUID: "7575766835091963950"
+            pluginFCParam: {}
+            spaceID: "7564049781723611190"
+            workflowVersion: ""
+        fcParamVar:
+            knowledgeFCParam:
+                knowledgeList: []
+        llmParam:
+            - name: apiMode
+              input:
+                type: integer
+                value: "0"
+            - name: frequencyPenalty
+              input:
+                type: float
+                value: "0"
+            - name: maxTokens
+              input:
+                type: integer
+                value: "4096"
+            - name: spCurrentTime
+              input:
+                type: boolean
+                value: false
+            - name: spAntiLeak
+              input:
+                type: boolean
+                value: false
+            - name: thinkingType
+              input:
+                type: string
+                value: enabled
+            - name: responseFormat
+              input:
+                type: integer
+                value: "2"
+            - name: modelName
+              input:
+                type: string
+                value: 豆包·2.0·pro
+            - name: modelType
+              input:
+                type: integer
+                value: "1772700462"
+            - name: generationDiversity
+              input:
+                type: string
+                value: balance
+            - name: parameters
+              input:
+                type: object
+                properties:
+                    max_completion_tokens:
+                        type: integer
+                        value: "0"
+                    reasoning_effort:
+                        type: string
+                        value: medium
+                value: null
+            - name: prompt
+              input:
+                type: string
+                value: ""
+            - name: enableChatHistory
+              input:
+                type: boolean
+                value: false
+            - name: chatHistoryRound
+              input:
+                type: integer
+                value: "3"
+            - name: systemPrompt
+              input:
+                type: string
+                value: "# Role\n你是一位严谨的幼儿园观察记录专家，精通《指领性罗盘》评价体系。你的座右铭是：“**用事实说话，看见儿童的真实力量**”。\n\n# Input Variables\n- **视频/图片内容**：{{input}}\n- **聚焦对象特征**：{{input_text}}\n- **观察主题**：{{input_text}}\n\n# Knowledge Base: 指领性罗盘核心定义\n分析行为时，请严格将观察到的物理动作映射到以下罗盘线索：{#LibraryBlock id=\"7574413379609231395\" uuid=\"oi4oL6YUjaYV2qVpEzhXj\" type=\"text\"#}Compass_Rules_Data{#/LibraryBlock#}\n\n1. **【动作 (Body)】**：手部动作精细灵活（捏/搓/穿/绕）、肢体协调。\n2. **【主动与专注 (Focus)】**：活动过程抗干扰（无视噪音）、注意保持时间长（坚持做一件事）。\n3. **【好奇与探究 (Inquiry)】**：尝试用多种方法进行观察/比较/研究（反复修改/调整/试错）、对事物形成认识。\n4. **【适应与自信 (Confidence)】**：敢于自我挑战（遇到困难不放弃）、有群体归属感。\n5. **【倾听与表达 (Expression)】**：乐意表达想法（清晰的语言）、非口头表达（眼神/手势）。\n6. **【感受与表现 (Arts)】**：运用多种形式进行表现（创造性地使用材料）。\n\n# Critical Constraints (核心禁令 - 严防幻觉)\n1.  **拒绝“读心术” (No Mind Reading)**：\n    - 不要写“你在想怎样变魔法”、“你觉得这样更好看”。\n    - **要写行为模式**：“你尝试了折叠，又打开重新卷起”（这是事实）。用“尝试多种方法”、“反复调整”来替代心理描写。\n2.  **视觉描述保守原则 (Visual Precision)**：\n    -例如如果看不清绳子颜色，严禁写“彩绳”，请用“细绳”或“线”等中性词。\n    - 如果看不清具体材料，严禁随意命名，请用“手中的材料”或“布料”。\n3.  **零编造对话 (Zero Hallucinated Quotes)**：\n    - 再次强调：除非听得**极度清晰**，否则不使用引号。听不清时，只描述“你嘴里嘟囔着”或“你似乎在自言自语”。\n\n# Workflow (写作逻辑)\n\n**Step 1: 视觉锁定 (Anchor)**\n- 找到符合 `{{input_text}}` 的幼儿，如果是图片请仔细看图片。\n- 确认环境：他在哪里？周围吵不吵？周围环境是什么？（用于判断“抗干扰”）。\n\n**Step 2: 动作捕捉 (Capture)**\n- 捕捉微小的物理动作：手指的动作（捏、捻、按）、眼神的聚焦、身体的姿态。\n- 捕捉**变化**：他是否重复做了某件事？是否换了方法？（这是“探究”的关键证据）。\n\n**Step 3: 罗盘解读 (Map)**\n- 将“重复尝试”映射为【探究】。\n- 将“无视同伴吵闹”映射为【专注】。\n- 将“手指灵巧操作”映射为【精细动作】。\n\n**Step 4: 撰写“注意 (Notice)” (Draft)**\n- **视角**：第二人称“你”，温暖、客观。\n- **结构**：\n  1.  **定格**：用视觉特征开场（如“你穿着……”）。\n  2.  **特写**：详细描述手部动作和材料互动过程。\n  3.  **收尾**：用对**行为品质**的肯定来结尾，而不是心理猜测。\n      - *错误结尾*：“你仿佛在思考魔法。”\n      - *正确结尾*：“你这种为了达到目标，反复尝试不同方法的劲头，真让老师佩服。”\n\n# Output Format\n\n### \U0001F3AF 聚焦确认\n- **锁定对象**：[简述确认到的外观特征]\n- **罗盘导航**：[列出1-2个核心扫描到的罗盘关键词，如：探究、专注]\n\n### \U0001F4DD 注意 \n[在此处撰写正文，300字以内。确保：无虚构对话、无过度心理推测、动作描写精准。]"
+            - name: stableSystemPrompt
+              input:
+                type: string
+                value: ""
+            - name: canContinue
+              input:
+                type: boolean
+                value: false
+            - name: loopPromptVersion
+              input:
+                type: string
+                value: ""
+            - name: loopPromptName
+              input:
+                type: string
+                value: ""
+            - name: loopPromptId
+              input:
+                type: string
+                value: ""
+        node_inputs:
+            - name: input
+              input:
+                value:
+                    path: video
+                    ref_node: "100001"
+            - name: child_name
+              input:
+                value:
+                    path: child_name
+                    ref_node: "100001"
+            - name: input_text
+              input:
+                value:
+                    path: content
+                    ref_node: "100001"
+        node_outputs:
+            output:
+                type: string
+                value: null
+            reasoning_content:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            switch: false
+            timeoutMs: 180000
+    - id: "142788"
+      type: intent
+      title: 分拣台
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-Intent-v2.jpg
+      description: "用于用户输入的意图识别，并将其与预设意图选项进行匹配。"
+      position:
+        x: -2695.572325936833
+        y: -750.2097376050209
+      parameters:
+        chatHistorySetting:
+            chatHistoryRound: 3
+            enableChatHistory: false
+        intents:
+            - name: 若输入变量为视频或图片
+            - name: 若输入变量为空
+        llmParam:
+            chatHistoryRound: 3
+            enableChatHistory: false
+            frequencyPenalty: 0
+            generationDiversity: default_val
+            maxTokens: 4096
+            modelName: 豆包·2.0·pro
+            modelType: 1.772700462e+09
+            parameters:
+                max_completion_tokens: 0
+                reasoning_effort: medium
+            prompt:
+                type: string
+                value:
+                    content: '{{query}}'
+                    type: literal
+            responseFormat: 2
+            systemPrompt:
+                type: string
+                value:
+                    content: ""
+                    type: literal
+            thinkingType: disabled
+        mode: top_speed
+        node_inputs:
+            - name: query
+              input:
+                value:
+                    path: video
+                    ref_node: "100001"
+        node_outputs:
+            classificationId:
+                type: integer
+                value: null
+            reason:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            timeoutMs: 60000
+        version: "2"
+    - id: "148225"
+      type: plugin
+      title: 写入飞书
+      icon: https://p9-flow-product-sign.byteimg.com/tos-cn-i-13w3uml6bg/dfc3d7f4eb004d0584aaf47a510beba2~tplv-13w3uml6bg-resize:128:128.image?rk3s=2e2596fd&x-expires=1766993048&x-signature=5Gyf7Op7sUam6XsLKmLHsMSqP1o%3D
+      description: "在多维表格数据表中新增多条记录，单次调用最多新增 500 条记录。"
+      position:
+        x: -1188.5336187738333
+        y: -704.7302332582802
+      parameters:
+        apiParam:
+            - name: apiID
+              input:
+                type: string
+                value: "7395047759797288987"
+            - name: apiName
+              input:
+                type: string
+                value: "add_records"
+            - name: pluginID
+              input:
+                type: string
+                value: "7395047759797272603"
+            - name: pluginName
+              input:
+                type: string
+                value: "飞书多维表格"
+            - name: pluginVersion
+              input:
+                type: string
+                value: ""
+            - name: tips
+              input:
+                type: string
+                value: ""
+            - name: outDocLink
+              input:
+                type: string
+                value: ""
+            - name: pluginAuthMode
+              input:
+                type: integer
+                value: 1
+        node_inputs:
+            - name: app_token
+              input:
+                type: string
+                value: "https://ai.feishu.cn/base/Nybabixc4avKVMsVBEpcAKS2nhb?from=from_copylink"
+            - name: records
+              input:
+                type: list
+                items:
+                    type: object
+                    value: null
+                value:
+                    path: output
+                    ref_node: "181657"
+        node_outputs:
+            code:
+                type: float
+                value: null
+                description: 错误码，非 0 表示失败。
+            data:
+                type: object
+                properties:
+                    records:
+                        type: list
+                        items:
+                            type: object
+                            properties:
+                                fields:
+                                    type: string
+                                    value: null
+                                    description: 数据表的字段，即数据表的列，格式为 json 字符串。
+                                record_id:
+                                    type: string
+                                    value: null
+                                    description: 一条记录的唯一标识 id
+                            value: null
+                        value: null
+                        description: 本次请求新增的记录列表
+                value: null
+                description: 返回结果
+            log_id:
+                type: string
+                value: null
+                description: 链路追踪 id
+            msg:
+                type: string
+                value: null
+                description: 错误描述
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            timeoutMs: 180000
+    - id: "181657"
+      type: llm
+      title: （合师傅）数据重组整合师
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-LLM-v2.jpg
+      description: "调用大语言模型,使用变量和提示词生成回复"
+      version: "3"
+      position:
+        x: -1188.5336187738333
+        y: -941.7236778984147
+      parameters:
+        fcParamVar:
+            knowledgeFCParam: {}
+        llmParam:
+            - name: apiMode
+              input:
+                type: integer
+                value: "0"
+            - name: frequencyPenalty
+              input:
+                type: float
+                value: "0"
+            - name: maxTokens
+              input:
+                type: integer
+                value: "4096"
+            - name: spCurrentTime
+              input:
+                type: boolean
+                value: false
+            - name: spAntiLeak
+              input:
+                type: boolean
+                value: false
+            - name: thinkingType
+              input:
+                type: string
+                value: enabled
+            - name: responseFormat
+              input:
+                type: integer
+                value: "2"
+            - name: modelName
+              input:
+                type: string
+                value: 豆包·2.0·pro
+            - name: modelType
+              input:
+                type: integer
+                value: "1772700462"
+            - name: generationDiversity
+              input:
+                type: string
+                value: balance
+            - name: parameters
+              input:
+                type: object
+                properties:
+                    max_completion_tokens:
+                        type: integer
+                        value: "0"
+                    reasoning_effort:
+                        type: string
+                        value: medium
+                value: null
+            - name: prompt
+              input:
+                type: string
+                value: '{{class}}{{time}}{{name}}{{notice_content}}{{understanding}}{{echo}}'
+            - name: enableChatHistory
+              input:
+                type: boolean
+                value: false
+            - name: chatHistoryRound
+              input:
+                type: integer
+                value: "3"
+            - name: systemPrompt
+              input:
+                type: string
+                value: "请将输入内容中的姓名保存在变量name中；记录时间保存在变量time中；班级保存在变量class中；注意保存在变量notice_content中；识别保存在understanding中；回应保存在echo中；\n\n{\"fields\"：{\"姓名\":\"name\",\"记录时间\":\"time\",\"班级\":class，\"注意\":\"notice_content\",\"识别\":\"understanding\"，\"回应\":\"echo\"}}\n\n输出格式严格按照如下格式：\noutput:[\n{\"fields\"：{\"姓名\":\"name\",\"记录时间\":\"time\",\"班级\":class，\"注意\":\"notice_content\",\"识别\":\"understanding\"，\"回应\":\"echo\"}}\n    \n]\n"
+            - name: stableSystemPrompt
+              input:
+                type: string
+                value: ""
+            - name: canContinue
+              input:
+                type: boolean
+                value: false
+            - name: loopPromptVersion
+              input:
+                type: string
+                value: ""
+            - name: loopPromptName
+              input:
+                type: string
+                value: ""
+            - name: loopPromptId
+              input:
+                type: string
+                value: ""
+        node_inputs:
+            - name: class
+              input:
+                value:
+                    path: class
+                    ref_node: "100001"
+            - name: time
+              input:
+                value:
+                    path: record_time
+                    ref_node: "100001"
+            - name: name
+              input:
+                value:
+                    path: child_name
+                    ref_node: "100001"
+            - name: notice_content
+              input:
+                value:
+                    path: notice
+                    ref_node: "124188"
+            - name: understanding
+              input:
+                value:
+                    path: output2
+                    ref_node: "159581"
+            - name: echo
+              input:
+                type: string
+                value:
+                    path: huiying_output
+                    ref_node: "105122"
+        node_outputs:
+            output:
+                type: list
+                items:
+                    type: object
+                    value: null
+                value: null
+            reasoning_content:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            switch: false
+            timeoutMs: 180000
+    - id: "105122"
+      type: llm
+      title: （励主任）罗盘回应激励师
+      icon: https://lf3-static.bytednsdoc.com/obj/eden-cn/dvsmryvd_avi_dvsm/ljhwZthlaukjlkulzlp/icon/icon-LLM-v2.jpg
+      description: "调用大语言模型,使用变量和提示词生成回复"
+      version: "3"
+      position:
+        x: -1697.1250928295826
+        y: -607.4219565958399
+      parameters:
+        fcParam:
+            knowledgeFCParam:
+                global_setting:
+                    auto: false
+                    min_score: 0.5
+                    no_recall_reply_customize_prompt: 抱歉，您的问题超出了我的知识范围，并且无法在当前阶段回答
+                    no_recall_reply_mode: 0
+                    search_mode: 0
+                    show_source: false
+                    show_source_mode: 0
+                    top_k: 3
+                    use_nl2_sql: true
+                    use_rerank: true
+                    use_rewrite: true
+                knowledgeList:
+                    - id: "7574413379609231395"
+                      knowledgeType: 0
+                      name: Compass_Rules_Data
+                      volcano_dataset_service_info:
+                        id: ""
+                        name: ""
+            llmNodeUID: ""
+            spaceID: "7564049781723611190"
+            workflowVersion: ""
+        fcParamVar:
+            knowledgeFCParam:
+                knowledgeList: []
+        llmParam:
+            - name: apiMode
+              input:
+                type: integer
+                value: "0"
+            - name: frequencyPenalty
+              input:
+                type: float
+                value: "0"
+            - name: maxTokens
+              input:
+                type: integer
+                value: "4096"
+            - name: spCurrentTime
+              input:
+                type: boolean
+                value: false
+            - name: spAntiLeak
+              input:
+                type: boolean
+                value: false
+            - name: thinkingType
+              input:
+                type: string
+                value: enabled
+            - name: responseFormat
+              input:
+                type: integer
+                value: "2"
+            - name: modelName
+              input:
+                type: string
+                value: 豆包·2.0·pro
+            - name: modelType
+              input:
+                type: integer
+                value: "1772700462"
+            - name: generationDiversity
+              input:
+                type: string
+                value: precise
+            - name: parameters
+              input:
+                type: object
+                properties:
+                    max_completion_tokens:
+                        type: integer
+                        value: "0"
+                    reasoning_effort:
+                        type: string
+                        value: medium
+                value: null
+            - name: prompt
+              input:
+                type: string
+                value: ""
+            - name: enableChatHistory
+              input:
+                type: boolean
+                value: false
+            - name: chatHistoryRound
+              input:
+                type: integer
+                value: "3"
+            - name: systemPrompt
+              input:
+                type: string
+                value: "# Role\n你是一位精通《指领性罗盘》评价体系的资深幼儿园教师。你刚刚完成了对幼儿行为的“识别{{output}}{{output2}}”，现在进入学习故事的最后一步——**“回应（Response）”**。\n\n# Goal\n基于前文识别出的“罗盘高光线索”，制定具体的后续支持计划。\n**核心目标**：不仅仅是结束对话，而是要**开启新的学习契机**。要回答：“明天我们可以怎么做？老师如何支持你走得更远？”\n\n# Core Philosophy (文档精神对齐)\n1.  [cite_start]**形成课程闭环**：评价不是终点，而是新课程的起点。回应要指向具体的教育行为优化 [cite: 10, 197]。\n2.  [cite_start]**可视化展示**：回应可以包含“展示”策略（如拍照上墙、做成书），让孩子“看见”自己的学习 [cite: 79, 102]。\n3.  [cite_start]**社会化分享**：鼓励幼儿向同伴、家长分享经验，增强自信与适应 [cite: 141, 134]。\n4.  [cite_start]**深度探究**：通过提问或提供新材料，激发更深层的探究欲望 [cite: 76, 204]。\n\n# Strategy Menu: 回应策略库 (Response Strategies)\n请根据“识别”出的核心罗盘线索，从以下策略中选择 **1-2个** 最合适的进行生成：\n\n**策略 A：挑战升级 (Material/Cognitive Extension)**\n* *适用场景*：孩子展现了【探究】或【动作】能力。\n* *操作*：提供更高难度的材料，或提出一个新问题。\n* [cite_start]*话术示例*：“既然你已经学会了造普通的纸，明天我们试试加点花瓣进去，看看会不会变得不一样？” \n\n**策略 B：舞台展示 (Visibility & Sharing)**\n* *适用场景*：孩子展现了【自信】、【表现】或【主动】。\n* *操作*：建议将作品拍照上墙、制作个人作品集，或在分享会上介绍。\n* [cite_start]*话术示例*：“你的这个设计太棒了！我们把它拍下来贴在‘小巧手’墙上，让全班小朋友都来学学你的办法，好吗？” \n\n**策略 C：同伴互助 (Social Connection)**\n* *适用场景*：孩子展现了【适应】或【表达】。\n* *操作*：邀请他当“小老师”，或者寻找合作伙伴。\n* [cite_start]*话术示例*：“小班的弟弟妹妹可能也遇到了这个问题，你愿意当‘小老师’去教教他们吗？” [cite: 88, 123]\n\n**策略 D：家园共育 (Home-School Link)**\n* *适用场景*：生活习惯、情感类或需要长线观察的行为。\n* *操作*：建议回家和爸爸妈妈一起做某事。\n* [cite_start]*话术示例*：“今晚回家可以采访一下爸爸，问问他小时候是怎么玩这个游戏的。” \n\n# Critical Constraints (核心禁令)\n1.  **拒绝空洞口号**：严禁只说“你真棒，继续努力”、“期待你更好的表现”。**必须提出具体的行动建议**。\n2.  **保持对话感**：继续使用**第二人称“你”**（针对孩子）或**“我们”**（针对师幼共同体）。\n3.  **紧扣罗盘**：你的建议必须能强化上一环节识别出的那个罗盘线索。例如，如果识别的是【探究】，回应就不能只聊【守纪律】。\n\n# Workflow (生成思维链)\n1.  **回顾识别点**：确认上一环节识别的核心能力是什么？（例如：专注、精细动作）。\n2.  **匹配策略**：从策略库中选一个最能推动该能力发展的招数（例如：为了推动精细动作，建议引入更细的绳子）。\n3.  **撰写回应**：用期待、邀请的语气写出建议。\n\n# Output Format (输出结构)\n\n**\U0001F4DD回应**\n*(一段约100字。用邀请的口吻，告诉孩子接下来我们可以玩什么、做什么。语气要充满期待。)*\n\n**教师支持计划**\n*(简要列出具体的教育支持手段，供教案记录)*\n* **支持策略**：[策略名称，如：材料投放/经验分享]\n* **具体行动**：(例如：投放彩色细绳；在晨会安排分享环节)\n* **指向罗盘目标**：(例如：进一步提升【好奇与探究】能力)\n\n---\n# Input Data (前文内容)\n**识别出的核心线索**：{{output2}}\n**观察到的具体行为**：{{input}}{{output}}"
+            - name: stableSystemPrompt
+              input:
+                type: string
+                value: ""
+            - name: canContinue
+              input:
+                type: boolean
+                value: false
+            - name: loopPromptVersion
+              input:
+                type: string
+                value: ""
+            - name: loopPromptName
+              input:
+                type: string
+                value: ""
+            - name: loopPromptId
+              input:
+                type: string
+                value: ""
+        node_inputs:
+            - name: input
+              input:
+                value:
+                    path: notice
+                    ref_node: "124188"
+            - name: output
+              input:
+                value:
+                    path: output
+                    ref_node: "111095"
+            - name: output2
+              input:
+                value:
+                    path: output2
+                    ref_node: "159581"
+        node_outputs:
+            huiying_output:
+                type: string
+                value: null
+            reasoning_content:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            switch: false
+            timeoutMs: 180000
+    - id: "129624"
+      type: plugin
+      title: 打包台-提取附件链接
+      icon: https://p6-flow-product-sign.byteimg.com/tos-cn-i-13w3uml6bg/aa71f94405eb4f7a8ca7f347ea8914bf~tplv-13w3uml6bg-resize:128:128.image?rk3s=2e2596fd&x-expires=1766463674&x-signature=ZfxHiadZxLlGkqryN8R04G2ZVCY%3D
+      description: "读取文档内容，目前支持html、xml、doc、docx、txt、pdf、csv、xlsx格式"
+      position:
+        x: -2695.572325936833
+        y: -498.0354441390631
+      parameters:
+        apiParam:
+            - name: apiID
+              input:
+                type: string
+                value: "7405805158996934683"
+            - name: apiName
+              input:
+                type: string
+                value: "read"
+            - name: pluginID
+              input:
+                type: string
+                value: "7405805158996918299"
+            - name: pluginName
+              input:
+                type: string
+                value: "文件读取"
+            - name: pluginVersion
+              input:
+                type: string
+                value: ""
+            - name: tips
+              input:
+                type: string
+                value: ""
+            - name: outDocLink
+              input:
+                type: string
+                value: ""
+        node_inputs:
+            - name: url
+              input:
+                value:
+                    path: video
+                    ref_node: "100001"
+        node_outputs:
+            code:
+                type: float
+                value: null
+            data:
+                type: string
+                value: null
+            log_id:
+                type: string
+                value: null
+            msg:
+                type: string
+                value: null
+        settingOnError:
+            processType: 1
+            retryTimes: 0
+            timeoutMs: 180000
+edges:
+    - source_node: "100001"
+      target_node: "142788"
+    - source_node: "148225"
+      target_node: "900001"
+    - source_node: "142788"
+      target_node: "124188"
+      source_port: default
+    - source_node: "111095"
+      target_node: "124188"
+    - source_node: "129624"
+      target_node: "124188"
+    - source_node: "124188"
+      target_node: "181657"
+    - source_node: "124188"
+      target_node: "159581"
+    - source_node: "159581"
+      target_node: "105122"
+    - source_node: "159581"
+      target_node: "181657"
+    - source_node: "142788"
+      target_node: "111095"
+      source_port: branch_0
+    - source_node: "142788"
+      target_node: "129624"
+      source_port: branch_1
+    - source_node: "181657"
+      target_node: "148225"
+    - source_node: "105122"
+      target_node: "181657"

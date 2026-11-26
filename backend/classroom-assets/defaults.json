@@ -1,0 +1,39 @@
+{
+  "health": [
+    "正常"
+  ],
+  "health_other": "",
+  "temperature_morning": "",
+  "temperature_noon": "",
+  "emotion": [
+    "愉悦"
+  ],
+  "emotion_other": "",
+  "meals": {
+    "上午点心": {
+      "amount": "达到基本量",
+      "service": "自主",
+      "note": ""
+    },
+    "午餐": {
+      "amount": "达到基本量",
+      "service": "自主",
+      "note": ""
+    },
+    "下午点心": {
+      "amount": "达到基本量",
+      "service": "自主",
+      "note": ""
+    }
+  },
+  "sleep_duration": "1.5至2小时",
+  "sleep_state": [
+    "安稳"
+  ],
+  "sleep_other": "",
+  "toilet": "在老师的帮助下完成",
+  "stool_count": null,
+  "activities": [
+    "对活动有兴趣并积极主动参与各种活动"
+  ]
+}

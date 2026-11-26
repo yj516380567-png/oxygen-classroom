@@ -1,0 +1,59 @@
+name: smart-compass
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: compass
+      POSTGRES_USER: compass
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - compass-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U compass -d compass"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        INSTALL_LOCAL_ASR: ${INSTALL_LOCAL_ASR:-false}
+    env_file: ../.env
+    environment:
+      APP_MODE: production
+      VISION_MODELS_PATH: /app/models/vision
+      DATABASE_URL: postgresql+psycopg://compass:${POSTGRES_PASSWORD}@db:5432/compass
+    ports:
+      - 127.0.0.1:8000:8000
+    volumes:
+      - compass-runtime:/app/.runtime
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://127.0.0.1:8000/api/health"]
+      interval: 15s
+      retries: 10
+    restart: unless-stopped
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        INSTALL_LOCAL_ASR: ${INSTALL_LOCAL_ASR:-false}
+    command: ["python", "-m", "app.workflow"]
+    env_file: ../.env
+    environment:
+      APP_MODE: production
+      VISION_MODELS_PATH: /app/models/vision
+      DATABASE_URL: postgresql+psycopg://compass:${POSTGRES_PASSWORD}@db:5432/compass
+    volumes:
+      - compass-runtime:/app/.runtime
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  compass-db:
+  compass-runtime:

@@ -1,0 +1,1 @@
+本项目本地视觉处理参考 OpenCV Zoo 的 YOLOX 后处理与 YuNet 接口示例，已针对匿名人物编号及去标识场景改写。YOLOX 示例及模型依 Apache-2.0 使用，YuNet 模型依 MIT 使用。模型原始版本和SHA-256见 backend/vision-models.json。RapidOCR及其OCR模型依Apache-2.0使用，见 https://github.com/RapidAI/RapidOCR 。
