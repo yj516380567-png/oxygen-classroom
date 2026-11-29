@@ -69,6 +69,7 @@ import type { Handoff } from "./officeData";
 import { ResponsiveCare, type MemoryRef } from "./ResponsiveCare";
 import { ChildArchive, GrowthHandbook, type GrowthSource } from "./GrowthHandbook";
 import { WorkspaceTool, WorkspaceToolPanel } from "./WorkspaceTools";
+import type { EveningStatus } from "./SkillEvolution";
 import { ParentCoachModal } from "./ParentCoachModal";
 
 const ChildPocketWorld = lazy(() => import("./ChildPocketWorld"));
@@ -124,6 +125,7 @@ export default function App() {
   const [newRecord, setNewRecord] = useState(Boolean(activeBatch));
   const [detail, setDetail] = useState<string | null>(()=>new URLSearchParams(location.search).get("observation"));
   const [showSettings, setShowSettings] = useState(false);
+  const [evening, setEvening] = useState<{ classId: string; status: EveningStatus }>();
   const [workspaceTool, setWorkspaceTool] = useState<WorkspaceTool | null>(null);
   const [officeFocus, setOfficeFocus] = useState<{ target: "felt" | "archive" | "entry" | "diorama"; nonce: number } | null>(null);
   const [extraHandoffs, setExtraHandoffs] = useState<Handoff[]>([]);
@@ -825,6 +827,8 @@ export default function App() {
             </div>
           </div>
           {page === "office" && <OfficeWorkbench classId={classId} className={activeClassName} children={children} observations={observations} teacher={user.name}
+            eveningStatus={evening?.classId === classId ? evening.status : undefined}
+            onEveningStatus={(status) => setEvening({ classId, status })}
             initialFocus={officeFocus} agentHubOpen={workspaceTool?.kind === "hub"} extraHandoffs={extraHandoffs}
             dark={dark} onToggleTheme={toggleTheme}
             reduced={reducedMotion} systemReduced={systemReduced} onToggleReduced={toggleReducedMotion}
@@ -1430,6 +1434,8 @@ export default function App() {
         <WorkspaceToolPanel
           key={`${classId}-${workspaceTool.kind}-${workspaceTool.skillId || ""}-${workspaceTool.tab || ""}-${workspaceTool.prompt || ""}`}
           tool={workspaceTool}
+          eveningStatus={evening?.classId === classId ? evening.status : undefined}
+          onEveningStatus={(status) => setEvening({ classId, status })}
           classId={classId}
           children={children}
           canEdit={!submissionView && ["teacher", "reviewer", "admin"].includes(user.role)}

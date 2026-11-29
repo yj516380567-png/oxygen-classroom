@@ -7,6 +7,7 @@ import re
 from . import learning_methods, teacher_guidance
 from .agent_prompts import OUTPUT_SCHEMAS, MEDIA_INSTRUCTION, STAGE_INSTRUCTIONS
 from .config import settings
+from .research import ETHICS_BLOCK
 
 VERSION = 'compass-office-2.2'
 _PROMPT_FILE = Path(__file__).resolve().parents[2] / 'prompts/original/prompts.json'
@@ -108,7 +109,7 @@ def execution_prompt(role, *, include_methods=True):
     if role == 'media':
         return (methods + '本岗位的交付仅为带来源编号的可核对事实。原稿的写作步骤供理解观察目标，'
                 '「注意」由实师傅撰写。网页运行约定如下，输出以 events 结构为准。\n'
-                + MEDIA_INSTRUCTION + '\n\n原岗位提示词\n' + bound_text(role))
+                + MEDIA_INSTRUCTION + '\n\n' + ETHICS_BLOCK + '\n\n原岗位提示词\n' + bound_text(role))
     stage = {'notice': 'notice', 'recognize': 'recognition', 'respond': 'response'}[role]
     guard = (
         '原稿的角色、写法及例子供生成使用。已有事实、原话来源和核验过的观测点约束优先于示例。'
@@ -117,7 +118,7 @@ def execution_prompt(role, *, include_methods=True):
         '根据当前资料写，不把示例的动作、原话、天气或心理加入故事。'
         '旧原稿中的罗盘标注由结构化依据承载。儿童可读正文不输出内部来源编号。\n'
     )
-    return methods + guard + STAGE_INSTRUCTIONS[stage] + '\n\n原岗位提示词\n' + bound_text(role)
+    return methods + guard + STAGE_INSTRUCTIONS[stage] + '\n\n' + ETHICS_BLOCK + '\n\n原岗位提示词\n' + bound_text(role)
 
 
 def joint_prompt():

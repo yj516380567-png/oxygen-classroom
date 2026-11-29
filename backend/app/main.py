@@ -23,6 +23,7 @@ from .care import router as care_router
 from .care_media import router as care_media_router
 from .growth import router as growth_router
 from .skills_center import router as skills_router
+from .skill_evolution import router as evolution_router
 from .parent_tour import router as parent_tour_router
 from . import parent_tour_voice
 
@@ -107,6 +108,7 @@ app.include_router(care_router)
 app.include_router(care_media_router)
 app.include_router(growth_router)
 app.include_router(skills_router)
+app.include_router(evolution_router)
 app.include_router(parent_tour_router)
 
 frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"

@@ -17,6 +17,7 @@ import { api, Child, Observation } from "./api";
 import { Dialog } from "./visuals";
 import { WorkspaceData } from "./WorkspaceData";
 import { AgentHubDrawer } from "./AgentHubDrawer";
+import type { AgentHubTab, EveningStatus } from "./SkillEvolution";
 import { officePartners, type OfficeSkillId } from "./officeData";
 import {
   createCustomProvider,
@@ -33,7 +34,7 @@ import {
 
 export type WorkspaceTool = {
   kind: "knowledge" | "models" | "hub" | "data";
-  tab?: "chat" | "skills" | "logs";
+  tab?: AgentHubTab;
   skillId?: OfficeSkillId;
   prompt?: string;
 };
@@ -189,6 +190,8 @@ export function WorkspaceToolPanel({
   onJumpDaily,
   onOpenObservationInput,
   onSimulateHandoffs,
+  eveningStatus,
+  onEveningStatus,
   notice,
 }: {
   tool: WorkspaceTool;
@@ -199,6 +202,8 @@ export function WorkspaceToolPanel({
   onJumpDaily: () => void;
   onOpenObservationInput: () => void;
   onSimulateHandoffs?: (pairs: { source: string; target: string }[]) => void;
+  eveningStatus?: EveningStatus;
+  onEveningStatus: (status: EveningStatus) => void;
   notice: (message: string, error?: boolean) => void;
 }) {
   if (tool.kind === "hub") {
@@ -208,6 +213,8 @@ export function WorkspaceToolPanel({
         classId={classId}
         canEdit={canEdit}
         initialTab={tool.tab}
+        eveningStatus={eveningStatus}
+        onEveningStatus={onEveningStatus}
         initialSkillId={tool.skillId}
         initialPrompt={tool.prompt}
         onClose={onClose}

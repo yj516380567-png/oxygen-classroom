@@ -905,6 +905,8 @@ def review(
     bump_version(db, row, body.version)
     if analysis != row.analysis:
         row.revision_count += 1
+    from .skill_evolution import capture_observation_review_edits
+    capture_observation_review_edits(db, teacher, row, row.analysis, analysis)
     row.analysis = analysis
     if analysis.get("record"):
         row.title = analysis["record"]["title"].strip()

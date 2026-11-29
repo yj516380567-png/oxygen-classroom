@@ -26,6 +26,7 @@ from .agent_models import (
     CustomKnowledgeEntry,
     HiddenKnowledgeEntry,
     SkillConfig,
+    SkillFeedbackEvent,
 )
 from .agent_runtime import scope, set_kb_hits
 from .config import original_media_allowed, settings
@@ -578,6 +579,12 @@ def mounted_kb_groups_for_role(db: Session, class_id: str, role_id: str) -> list
     return list(spec['default_kb_groups'])
 
 
+def with_professional_ethics(prompt: str) -> str:
+    if all(rule in prompt for rule in research.ETHICS):
+        return prompt
+    return f'{prompt}\n\n{research.ETHICS_BLOCK}'
+
+
 def effective_skill_override_for_role(db: Session, class_id: str, role_id: str) -> str:
     """Return teacher's customized Skill prompt if edited (or legacy CustomAgent override)."""
     skill_id = ROLE_TO_SKILL_ID.get(role_id)
@@ -587,8 +594,9 @@ def effective_skill_override_for_role(db: Session, class_id: str, role_id: str) 
         if row and (row.prompt_text or '').strip():
             txt = row.prompt_text.strip()
             if not spec or txt != spec['prompt_text'].strip():
-                return txt
-    return office_studio.custom_role_prompt_override(db, class_id, role_id)
+                return with_professional_ethics(txt)
+    override = office_studio.custom_role_prompt_override(db, class_id, role_id)
+    return with_professional_ethics(override) if override else ''
 
 
 def _sync_skill_to_legacy_agents(
@@ -668,35 +676,38 @@ def update_skill(
     spec = SKILL_BY_ID.get(skill_id)
     if not spec:
         raise HTTPException(404, '找不到对应的 Skill 岗位')
-    row = db.query(SkillConfig).filter_by(class_id=body.class_id, skill_id=skill_id).first()
-    if not row:
-        row = SkillConfig(
-            id=uid(),
-            class_id=body.class_id,
-            skill_id=skill_id,
-            name=spec['name'],
-            title=spec['title'],
-            prompt_text=spec['prompt_text'],
-            mounted_kb_groups=list(spec['default_kb_groups']),
-            enabled=True,
-        )
-        db.add(row)
-    if body.name is not None:
-        row.name = body.name.strip()
-    if body.title is not None:
-        row.title = body.title.strip()
-    if body.prompt_text is not None:
-        clean_prompt = body.prompt_text.strip()
-        row.prompt_text = clean_prompt or spec['prompt_text']
-        override_val = '' if row.prompt_text == spec['prompt_text'].strip() else row.prompt_text
-        _sync_skill_to_legacy_agents(db, body.class_id, teacher.id, spec, override_val)
-    if body.mounted_kb_groups is not None:
-        row.mounted_kb_groups = list(dict.fromkeys(g.strip() for g in body.mounted_kb_groups if g.strip()))[:16]
-    if body.enabled is not None:
-        row.enabled = body.enabled
-    row.updated_at = now()
-    audit(db, teacher, 'skill_updated', skill_id, class_id=body.class_id)
-    db.commit()
+    from .skill_evolution import effective_prompt, prompt_lock, record_prompt_revision
+    with prompt_lock(body.class_id):
+        row, before = effective_prompt(db, body.class_id, spec)
+        if not row:
+            row = SkillConfig(
+                id=uid(),
+                class_id=body.class_id,
+                skill_id=skill_id,
+                name=spec['name'],
+                title=spec['title'],
+                prompt_text=spec['prompt_text'],
+                mounted_kb_groups=list(spec['default_kb_groups']),
+                enabled=True,
+            )
+            db.add(row)
+        if body.name is not None:
+            row.name = body.name.strip()
+        if body.title is not None:
+            row.title = body.title.strip()
+        if body.prompt_text is not None:
+            clean_prompt = body.prompt_text.strip()
+            row.prompt_text = clean_prompt or spec['prompt_text']
+            override_val = '' if row.prompt_text == spec['prompt_text'].strip() else row.prompt_text
+            record_prompt_revision(db, teacher, body.class_id, skill_id, before, row.prompt_text, source='manual_edit')
+            _sync_skill_to_legacy_agents(db, body.class_id, teacher.id, spec, override_val)
+        if body.mounted_kb_groups is not None:
+            row.mounted_kb_groups = list(dict.fromkeys(g.strip() for g in body.mounted_kb_groups if g.strip()))[:16]
+        if body.enabled is not None:
+            row.enabled = body.enabled
+        row.updated_at = now()
+        audit(db, teacher, 'skill_updated', skill_id, class_id=body.class_id)
+        db.commit()
     kb_groups = list_kb_groups(db, body.class_id)
     return _get_or_build_skill_view(db, body.class_id, spec, kb_groups)
 
@@ -713,17 +724,20 @@ def reset_skill(
     spec = SKILL_BY_ID.get(skill_id)
     if not spec:
         raise HTTPException(404, '找不到对应的 Skill 岗位')
-    row = db.query(SkillConfig).filter_by(class_id=class_id, skill_id=skill_id).first()
-    if row:
-        row.name = spec['name']
-        row.title = spec['title']
-        row.prompt_text = spec['prompt_text']
-        row.mounted_kb_groups = list(spec['default_kb_groups'])
-        row.enabled = True
-        row.updated_at = now()
-    _sync_skill_to_legacy_agents(db, class_id, teacher.id, spec, '')
-    audit(db, teacher, 'skill_reset', skill_id, class_id=class_id)
-    db.commit()
+    from .skill_evolution import effective_prompt, prompt_lock, record_prompt_revision
+    with prompt_lock(class_id):
+        row, before = effective_prompt(db, class_id, spec)
+        if row:
+            row.name = spec['name']
+            row.title = spec['title']
+            row.prompt_text = spec['prompt_text']
+            row.mounted_kb_groups = list(spec['default_kb_groups'])
+            row.enabled = True
+            row.updated_at = now()
+        record_prompt_revision(db, teacher, class_id, skill_id, before, spec['prompt_text'], source='reset')
+        _sync_skill_to_legacy_agents(db, class_id, teacher.id, spec, '')
+        audit(db, teacher, 'skill_reset', skill_id, class_id=class_id)
+        db.commit()
     kb_groups = list_kb_groups(db, class_id)
     return _get_or_build_skill_view(db, class_id, spec, kb_groups)
 
@@ -1059,13 +1073,14 @@ def _thread_view(db: Session, row: AgentChatThread) -> dict[str, Any]:
     }
 
 
-def _message_view(row: AgentChatMessage) -> dict[str, Any]:
+def _message_view(row: AgentChatMessage, feedback=None) -> dict[str, Any]:
     return {
         'id': row.id,
         'thread_id': row.thread_id,
         'role': row.role,
         'skill_id': row.skill_id,
         'content': row.content,
+        'feedback': feedback,
         'kb_hits': row.kb_hits if isinstance(row.kb_hits, list) else [],
         'codex_call_id': row.codex_call_id or '',
         'metadata': row.metadata_json if isinstance(row.metadata_json, dict) else {},
@@ -1178,7 +1193,19 @@ def get_thread_messages(thread_id: str, teacher=Depends(current_teacher), db: Se
         .order_by(AgentChatMessage.created_at.asc())
         .all()
     )
-    return {'thread': _thread_view(db, row), 'messages': [_message_view(m) for m in msgs]}
+    from .skill_evolution import FEEDBACK_TAG_OPTIONS, feedback_view
+
+    feedback = {
+        event.message_id: feedback_view(event)
+        for event in db.query(SkillFeedbackEvent).filter_by(
+            source_kind='chat_explicit', class_id=row.class_id, thread_id=row.id, teacher_id=teacher.id,
+        )
+    }
+    return {
+        'thread': _thread_view(db, row),
+        'messages': [_message_view(m, feedback.get(m.id)) for m in msgs],
+        'feedback_tag_options': FEEDBACK_TAG_OPTIONS,
+    }
 
 
 CHAT_REPLY_SCHEMA = {
@@ -1321,7 +1348,7 @@ def send_chat_message(
 
     system_prompt = (
         f"你是氧气教室 中的「{skill_view['name']}」（{skill_view['title']}）。\n\n"
-        f"{skill_view['prompt_text']}\n\n"
+        f"{with_professional_ethics(skill_view['prompt_text'])}\n\n"
         f"【本次已显式挂载并检索命中的知识库依据（请自然吸收并标注引用）】\n{kb_context_block}\n\n"
         "请用清晰、温和、可直接落地的中文专业对话回复老师，并给 2 个简短的后续追问建议。"
         "严格返回 JSON：{\"reply\": \"完整回复正文\", \"suggested_followups\": [\"追问1\", \"追问2\"]}。"

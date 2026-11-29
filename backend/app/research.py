@@ -5,6 +5,13 @@ from pathlib import Path
 DATA = json.loads((Path(__file__).parents[1] / 'research-assets/compass-research.json').read_text())
 VERSION = DATA['version']
 PROMPT_VERSION = 'compass-office-1.0'
+ETHICS = (
+    '禁止读心术或臆测儿童心理，只描述可核对的表现。',
+    '禁止编造儿童原话，只引用有明确来源的原话。',
+    '坚持反小学化，以符合年龄特点的游戏和生活经验支持发展。',
+    '禁止横向排名和给儿童贴标签，聚焦个体发展过程。',
+)
+ETHICS_BLOCK = '# 学前教育专业伦理红线\n' + '\n'.join(f'- {line}' for line in ETHICS)
 SECTORS = DATA['sectors']
 POINTS = {p['id']: {**p, 'sector': s['id']} for s in SECTORS for p in s['observation_points']}
 
@@ -41,6 +48,7 @@ def writing_policy():
         '仅使用提供的本对象事实与明确背景，不补造次数、原话、心理或关系。'
         '证据局限、去标识说明、待核对事项放teacher_notes数组，不写入给孩子的故事。'
         '信息少就少写，无有效事实时不生成空泛记录。'
+        '\n' + ETHICS_BLOCK
     )
 
 

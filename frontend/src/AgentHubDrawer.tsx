@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { api, patch, post } from "./api";
+import { EvolutionPanel, MessageCorrection, loadEveningStatus, type AgentHubTab, type ChatFeedback, type EveningStatus } from "./SkillEvolution";
 
 export type SkillItem = {
   id: OfficeSkillId;
@@ -83,6 +84,7 @@ export type ChatMessage = {
   content: string;
   kb_hits: KbHit[];
   codex_call_id: string;
+  feedback?: ChatFeedback | null;
   metadata: {
     model?: string;
     provider?: string;
@@ -147,7 +149,9 @@ type Props = {
   open: boolean;
   classId: string;
   canEdit: boolean;
-  initialTab?: "chat" | "skills" | "logs";
+  initialTab?: AgentHubTab;
+  eveningStatus?: EveningStatus;
+  onEveningStatus: (status: EveningStatus) => void;
   initialSkillId?: OfficeSkillId;
   initialPrompt?: string;
   onClose: () => void;
@@ -163,6 +167,8 @@ export function AgentHubDrawer({
   classId,
   canEdit,
   initialTab = "chat",
+  eveningStatus,
+  onEveningStatus,
   initialSkillId,
   initialPrompt = "",
   onClose,
@@ -172,7 +178,9 @@ export function AgentHubDrawer({
   renderRoleModels,
   notice,
 }: Props) {
-  const [tab, setTab] = useState<"chat" | "skills" | "logs">(initialTab);
+  const [tab, setTab] = useState<AgentHubTab>(initialTab);
+  const [feedbackTags, setFeedbackTags] = useState<string[]>([]);
+  const [skillRevision, setSkillRevision] = useState(0);
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [kbGroups, setKbGroups] = useState<KbGroupItem[]>([]);
   const [threads, setThreads] = useState<ChatThread[]>([]);
@@ -252,13 +260,17 @@ export function AgentHubDrawer({
   useEffect(() => {
     if (!activeThreadId || tab !== "chat") return;
     const controller = new AbortController();
-    api<{ messages: ChatMessage[] }>(
+    api<{ messages: ChatMessage[]; feedback_tag_options: string[] }>(
       `/office/chat/threads/${activeThreadId}/messages`, { signal: controller.signal },
-    ).then(({ messages: loaded }) => {
+    ).then(({ messages: loaded, feedback_tag_options }) => {
       if (controller.signal.aborted) return;
+      setFeedbackTags(feedback_tag_options);
       setMessagesByThread((previous) => {
         const merged = new Map(loaded.map((message) => [message.id, message]));
-        for (const message of previous[activeThreadId] ?? []) merged.set(message.id, message);
+        for (const message of previous[activeThreadId] ?? []) {
+          const stored = merged.get(message.id);
+          merged.set(message.id, stored?.feedback ? stored : message);
+        }
         return { ...previous, [activeThreadId]: [...merged.values()] };
       });
     }).catch((issue: Error) => {
@@ -266,6 +278,15 @@ export function AgentHubDrawer({
     });
     return () => controller.abort();
   }, [activeThreadId, tab]);
+
+  useEffect(() => {
+    if (!skillRevision) return;
+    const controller = new AbortController();
+    api<{ skills: SkillItem[] }>(`/office/skills?class_id=${encodeURIComponent(classId)}`, { signal: controller.signal })
+      .then(({ skills: updated }) => { if (!controller.signal.aborted) setSkills(updated); })
+      .catch((issue: Error) => { if (!controller.signal.aborted) notice(issue.message, true); });
+    return () => controller.abort();
+  }, [classId, skillRevision]);
 
   useEffect(() => {
     if (tab !== "logs") return;
@@ -533,6 +554,7 @@ export function AgentHubDrawer({
               {[
                 { id: "chat", label: "伙伴对话", icon: MessageSquare },
                 { id: "skills", label: "岗位配置", icon: BookOpen },
+                { id: "evolution", label: "进化审批", icon: Sparkles },
                 { id: "logs", label: "调用记录", icon: FileCode2 },
               ].map((item) => {
                 const Icon = item.icon;
@@ -542,7 +564,7 @@ export function AgentHubDrawer({
                     key={item.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setTab(item.id as "chat" | "skills" | "logs")}
+                    onClick={() => setTab(item.id as AgentHubTab)}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -559,6 +581,8 @@ export function AgentHubDrawer({
                   >
                     <Icon size={14} />
                     {item.label}
+                    {item.id === "evolution" && !!eveningStatus?.pending_proposals &&
+                      <span className="evolution-badge" aria-label={`${eveningStatus.pending_proposals} 条待审批`}>{eveningStatus.pending_proposals}</span>}
                   </button>
                 );
               })}
@@ -988,6 +1012,15 @@ export function AgentHubDrawer({
                           </div>
                         )}
                       </div>
+                      {!isUser && <MessageCorrection messageId={m.id} feedback={m.feedback} tags={feedbackTags} canEdit={canEdit}
+                        notice={notice} onSaved={(feedback) => {
+                          setMessagesByThread((previous) => ({
+                            ...previous,
+                            [m.thread_id]: (previous[m.thread_id] ?? []).map((message) =>
+                              message.id === m.id ? { ...message, feedback } : message),
+                          }));
+                          void loadEveningStatus(classId).then(onEveningStatus).catch(() => {});
+                        }} />}
                     </div>
                   );
                 })}
@@ -1297,6 +1330,10 @@ export function AgentHubDrawer({
         )}
 
         {/* TAB 3: Full Verifiable Codex Call Transcript Center */}
+        {tab === "evolution" && <EvolutionPanel classId={classId} canEdit={canEdit} notice={notice}
+          onStatus={onEveningStatus} onPromptChanged={() => setSkillRevision((value) => value + 1)}
+          onSimulateHandoffs={onSimulateHandoffs} />}
+
         {tab === "logs" && (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
             <div

@@ -271,3 +271,70 @@ class DiscussionTurn(Base):
     model_used: Mapped[str] = mapped_column(String(100), default='')
     usage: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SkillFeedbackEvent(Base):
+    """Explicit chat corrections and implicit review-table edit diffs awaiting evening reflection."""
+    __tablename__ = 'skill_feedback_events'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    teacher_id: Mapped[str] = mapped_column(String(64), index=True)
+    skill_id: Mapped[str] = mapped_column(String(48), index=True)
+    source_kind: Mapped[str] = mapped_column(String(32), default='chat_explicit', index=True)
+    thread_id: Mapped[str] = mapped_column(String(64), default='', index=True)
+    message_id: Mapped[str] = mapped_column(String(64), default='', index=True)
+    business_id: Mapped[str] = mapped_column(String(64), default='', index=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    comment: Mapped[str] = mapped_column(Text, default='')
+    ai_excerpt: Mapped[str] = mapped_column(Text, default='')
+    teacher_corrected_excerpt: Mapped[str] = mapped_column(Text, default='')
+    consumed_by_run_id: Mapped[str] = mapped_column(String(64), default='', index=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SkillEvolutionProposal(Base):
+    """Human-approved prompt refinement proposal generated during evening self-reflection."""
+    __tablename__ = 'skill_evolution_proposals'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    skill_id: Mapped[str] = mapped_column(String(48), index=True)
+    status: Mapped[str] = mapped_column(String(24), default='pending', index=True)
+    signal_fingerprint: Mapped[str] = mapped_column(String(64), default='', index=True)
+    trigger_mode: Mapped[str] = mapped_column(String(24), default='evening')
+    issue_summary: Mapped[str] = mapped_column(Text, default='')
+    evidence_items: Mapped[list] = mapped_column(JSON, default=list)
+    change_rationale: Mapped[str] = mapped_column(Text, default='')
+    expected_effect: Mapped[str] = mapped_column(Text, default='')
+    risk_level: Mapped[str] = mapped_column(String(20), default='low')
+    before_prompt: Mapped[str] = mapped_column(Text, default='')
+    proposed_prompt: Mapped[str] = mapped_column(Text, default='')
+    final_prompt: Mapped[str] = mapped_column(Text, default='')
+    diff_lines: Mapped[list] = mapped_column(JSON, default=list)
+    codex_call_id: Mapped[str] = mapped_column(String(64), default='')
+    codex_thread_id: Mapped[str] = mapped_column(String(96), default='')
+    model_used: Mapped[str] = mapped_column(String(100), default='')
+    dingtalk_status: Mapped[str] = mapped_column(String(32), default='not_requested')
+    dingtalk_receipt: Mapped[dict] = mapped_column(JSON, default=dict)
+    reviewed_by: Mapped[str] = mapped_column(String(64), default='')
+    reviewed_by_name: Mapped[str] = mapped_column(String(100), default='')
+    review_note: Mapped[str] = mapped_column(Text, default='')
+    reviewed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SkillPromptRevision(Base):
+    """Immutable snapshot of every Skill prompt version to support one-click rollback."""
+    __tablename__ = 'skill_prompt_revisions'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    skill_id: Mapped[str] = mapped_column(String(48), index=True)
+    version_no: Mapped[int] = mapped_column(Integer, default=1)
+    prompt_text: Mapped[str] = mapped_column(Text, default='')
+    source: Mapped[str] = mapped_column(String(32), default='manual_edit')
+    proposal_id: Mapped[str] = mapped_column(String(64), default='')
+    editor_id: Mapped[str] = mapped_column(String(64), default='')
+    editor_name: Mapped[str] = mapped_column(String(100), default='')
+    note: Mapped[str] = mapped_column(Text, default='')
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)

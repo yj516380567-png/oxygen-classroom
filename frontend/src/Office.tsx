@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import type { ResearchSource } from "./ClassResearch";
 import { api, Child, Observation, patch, post } from "./api";
+import { EvolutionCounts, loadEveningStatus, reflectSkills, reflectionMessage, type AgentHubTab, type EveningStatus } from "./SkillEvolution";
 import { Dialog, OxygenBrandLockup } from "./visuals";
 import { LearningMethodsDetails, TeacherGuidanceDetails } from "./LearningStory";
 import "./office.css";
@@ -163,6 +164,8 @@ type Props = {
   teacher: string;
   initialFocus?: { target: "felt" | "archive" | "entry" | "diorama"; nonce: number } | null;
   agentHubOpen?: boolean;
+  eveningStatus?: EveningStatus;
+  onEveningStatus: (status: EveningStatus) => void;
   extraHandoffs?: Handoff[];
   dark?: boolean;
   onToggleTheme?: () => void;
@@ -224,6 +227,8 @@ export function OfficeWorkbench({
   teacher,
   initialFocus = null,
   agentHubOpen = false,
+  eveningStatus,
+  onEveningStatus,
   extraHandoffs = [],
   dark = false,
   onToggleTheme,
@@ -254,6 +259,11 @@ export function OfficeWorkbench({
     if (saved === "morning" || saved === "afternoon" || saved === "evening") return saved;
     return dark ? "evening" : defaultLightingMood();
   });
+  const [eveningOpen, setEveningOpen] = useState(false);
+  const [eveningError, setEveningError] = useState("");
+  const [reflecting, setReflecting] = useState(false);
+  const [reflectionHandoffs, setReflectionHandoffs] = useState<Handoff[]>([]);
+  const eveningRequest = useRef<AbortController | null>(null);
   const [dock, setDock] = useState<"tasks" | "compose" | "felt" | "roundtable" | "tv" | null>(null);
   const [tvChannel, setTvChannel] = useState<TvChannel>("radar");
   const [tvAutoCycle, setTvAutoCycle] = useState(true);
@@ -645,11 +655,53 @@ export function OfficeWorkbench({
 
   const fullVideoUpload = capability === "observation" && files.some(isVideoFile);
 
+  function refreshEvening() {
+    eveningRequest.current?.abort();
+    const controller = new AbortController();
+    eveningRequest.current = controller;
+    setEveningError("");
+    void loadEveningStatus(classId, controller.signal).then((status) => {
+      if (!controller.signal.aborted) onEveningStatus(status);
+    }).catch((issue: Error) => {
+      if (!controller.signal.aborted) setEveningError(issue.message);
+    });
+  }
+
+  useEffect(() => {
+    setEveningOpen(false);
+    setReflecting(false);
+    setReflectionHandoffs([]);
+    refreshEvening();
+    return () => eveningRequest.current?.abort();
+  }, [classId]);
+
+  async function startEveningReflection() {
+    setReflecting(true);
+    try {
+      const result = await reflectSkills(classId, "evening");
+      eveningRequest.current?.abort();
+      onEveningStatus(result.evening_status);
+      if (result.created_count) {
+        const at = new Date();
+        setReflectionHandoffs(result.created_skill_ids.map((source) => ({
+          id: `reflection-${at.getTime()}-${source}`, source, target: "review", business_id: "reflection", at: at.toISOString(),
+        })));
+      }
+      notice(reflectionMessage(result), result.errors.length > 0 && !result.created_count);
+    } catch (issue) {
+      notice((issue as Error).message, true);
+    } finally {
+      setReflecting(false);
+    }
+  }
+
   function cycleLighting() {
     const idx = lightingOrder.indexOf(lighting);
     const next = lightingOrder[(idx + 1) % lightingOrder.length];
     setLighting(next);
     localStorage.setItem("jianya-lighting", next);
+    setEveningOpen(next === "evening");
+    if (next === "evening") refreshEvening();
   }
 
   function triggerCameraFocus(target: CameraFocusTarget) {
@@ -657,7 +709,7 @@ export function OfficeWorkbench({
     setFocusNonce((n) => n + 1);
   }
 
-  function openAgentHub(tab: "chat" | "skills" | "logs", skillId?: OfficeSkillId, prompt?: string) {
+  function openAgentHub(tab: AgentHubTab, skillId?: OfficeSkillId, prompt?: string) {
     setToolsOpen(false);
     setLensMenuOpen(false);
     setParentTourOpen(false);
@@ -1196,8 +1248,8 @@ export function OfficeWorkbench({
     sceneRoles.filter((r) => r.status === "working").map((r) => r.workstation || r.id),
   ).size;
   const allHandoffs = useMemo(
-    () => [...extraHandoffs, ...(state?.handoffs || [])],
-    [extraHandoffs, state?.handoffs],
+    () => [...reflectionHandoffs, ...extraHandoffs, ...(state?.handoffs || [])],
+    [reflectionHandoffs, extraHandoffs, state?.handoffs],
   );
   const sceneHandoffs = useMemo(() => allHandoffs.flatMap((handoff) => {
     const source = officePartnerFor(handoff.source)?.roleId;
@@ -1401,6 +1453,24 @@ export function OfficeWorkbench({
   const readyTask = state?.tasks.find((task) => task.status === "review");
   const LightIcon = lightingMeta[lighting].icon;
   const displayClass = className || "当前班级";
+  const eveningBanner = eveningOpen && lighting === "evening" && (
+    <section className="evening-reflection" aria-label="傍晚自省">
+      <div className="evening-reflection-content">
+        <strong><Moon size={16} /> 傍晚自省</strong>
+        {eveningStatus
+          ? <><small>近 {eveningStatus.recent_days} 天 · {eveningStatus.new_signal_count} 条新信号</small>
+            <EvolutionCounts status={eveningStatus} compact /></>
+          : <small role="status">{eveningError || "正在汇总近期校正…"}</small>}
+      </div>
+      <div className="evolution-actions">
+        {eveningError && <button type="button" className="evolution-quiet" onClick={refreshEvening}>刷新统计</button>}
+        {canEdit && <button type="button" className="evolution-primary" onClick={() => void startEveningReflection()}
+          disabled={reflecting || !eveningStatus?.has_new_signals}>{reflecting ? "正在复盘…" : "开始今晚复盘"}</button>}
+        <button type="button" className="evolution-quiet" onClick={() => openAgentHub("evolution")}>去审批 ({eveningStatus?.pending_proposals ?? 0})</button>
+        <button type="button" className="evolution-quiet" onClick={() => setEveningOpen(false)}>暂不</button>
+      </div>
+    </section>
+  );
 
   return (
     <div
@@ -1475,11 +1545,12 @@ export function OfficeWorkbench({
               type="button"
               className={`office-view-pill ${agentHubOpen ? "primary-soft" : ""}`}
               onClick={() => openAgentHub("chat")}
-              title="四位伙伴的对话、岗位配置和调用记录"
+              title="伙伴对话、岗位配置、进化审批和调用记录"
               aria-label="智能体中枢"
             >
               <Sparkles size={14} />
               <span>智能体中枢</span>
+              {!!eveningStatus?.pending_proposals && <span className="evolution-badge" aria-label={`${eveningStatus.pending_proposals} 条待审批`}>{eveningStatus.pending_proposals}</span>}
             </button>
           )}
 
@@ -1707,6 +1778,7 @@ export function OfficeWorkbench({
           <span className="office-avatar">{teacher[0]}</span>
           <span>{teacher}</span>
         </div>
+        {sceneMode && eveningBanner}
       </header>
 
       <div className="office-body">
@@ -1811,6 +1883,8 @@ export function OfficeWorkbench({
               </span>
               <span className="office-room-badge">{displayClass} · 实景教室</span>
             </header>
+
+            {!sceneMode && eveningBanner}
 
             {error && (
               <div className="office-scene-connection" role="alert">
