@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     agent_engine: str = "codex"
     codex_binary: str = ""
     codex_home: Path = Path(".runtime/codex-home")
+    codex_persist_threads: bool = False
     codex_model: str = ""
     codex_media_model: str = "gpt-6.1-terra"
     codex_notice_model: str = "gpt-6.2-sol"

@@ -37,11 +37,14 @@ def binary():
 
 
 def failure_message(error):
-    detail = str(error.get('message', '') if isinstance(error, dict) else error).lower()
+    if isinstance(error, dict):
+        detail = f"{error.get('codexErrorInfo', '')} {error.get('message', '')}".lower()
+    else:
+        detail = str(error).lower()
     if 'workspace routing discovery failed' in detail:
         return '模型服务未能连接到该账号的工作区，请检查本机网络和工作区登录状态'
-    if any(token in detail for token in ('401', 'unauthorized', 'token refresh', 'authentication')):
-        return '模型服务的账号授权暂不可用，请检查本机登录状态'
+    if any(token in detail for token in ('401', 'unauthorized', 'token refresh', 'refresh token', 'authentication', 'sign in again')):
+        return '模型服务的账号授权已过期或失效，请重新登录本机 Codex'
     if any(token in detail for token in ('429', 'rate limit', 'usage limit')):
         return '模型服务达到调用限额，请稍后重试'
     return '模型服务暂不可用，已保留材料，请稍后重试'
@@ -85,10 +88,12 @@ class RPC:
         executable = binary()
         if not executable or not availability()['authenticated']:
             raise CodexUnavailable('Codex 尚未连接，材料已保留，请管理员运行本机接入工具')
-        cwd = settings().codex_home.resolve() / 'workspace'
-        cwd.mkdir(exist_ok=True)
-        # This home is deliberately not the user's general Codex home: no MCP,
-        # skills, arbitrary project instructions, or prior conversation history.
+        if settings().codex_persist_threads:
+            cwd = ROOT
+        else:
+            cwd = settings().codex_home.resolve() / 'workspace'
+            cwd.mkdir(exist_ok=True)
+        # Always enforce strict read-only no-tools execution even when persisting threads to desktop Codex.
         self.proc = subprocess.Popen([executable, 'app-server',
             '-c', 'features.shell_tool=false', '-c', 'features.apply_patch_freeform=false',
             '-c', 'features.multi_agent=false', '-c', 'web_search="disabled"'],
@@ -163,7 +168,9 @@ class RPC:
 @contextmanager
 def slot():
     """Machine-wide multi-slot semaphore (default 6 parallel slots), shared by API and worker processes."""
-    directory = settings().codex_home.resolve()
+    home = settings().codex_home.resolve()
+    default_desktop = (Path.home() / '.codex').resolve()
+    directory = (ROOT / '.runtime' / 'codex-locks') if home == default_desktop else home
     directory.mkdir(parents=True, exist_ok=True)
     handles = [(directory / f'slot-{i}.lock').open('a') for i in range(max_parallel_slots())]
     acquired = None
@@ -269,9 +276,17 @@ def chat(messages, schema=None, effort='high', model=None, strict_effort=False):
                             if not url.startswith('data:image/'):
                                 raise CodexUnavailable('仅允许经本地处理的图像')
                             inputs.append({'type': 'image', 'url': url})
+            persist_threads = bool(settings().codex_persist_threads)
+            ctx_meta = agent_runtime.context.get() or {}
+            if persist_threads and inputs:
+                phase_tag = str(ctx_meta.get('phase') or ctx_meta.get('role') or '氧气教室智能体').strip()
+                first_txt = next((item for item in inputs if item.get('type') == 'text'), None)
+                if first_txt and not str(first_txt.get('text') or '').startswith('【氧气教室'):
+                    first_txt['text'] = f'【氧气教室 · {phase_tag}】\n{first_txt["text"]}'
+            thread_cwd = str(ROOT) if persist_threads else str(settings().codex_home.resolve() / 'workspace')
             started = rpc.request('thread/start', {'model': model_name,
-                'cwd': str(settings().codex_home.resolve() / 'workspace'),
-                'sandbox': 'read-only', 'approvalPolicy': 'never', 'ephemeral': True,
+                'cwd': thread_cwd,
+                'sandbox': 'read-only', 'approvalPolicy': 'never', 'ephemeral': not persist_threads,
                 'baseInstructions': '\n'.join(rules),
                 'config': {'features.shell_tool': False, 'features.apply_patch_freeform': False,
                            'features.multi_agent': False, 'web_search': 'disabled'},
@@ -305,8 +320,8 @@ def chat(messages, schema=None, effort='high', model=None, strict_effort=False):
             if not isinstance(parsed, dict):
                 raise ValueError('Expected object')
             provider = {'provider': 'codex', 'model': model_name, 'request_id': turn_id,
-                        'usage': usage, 'reasoning_effort': effort, 'transport': 'app-server-stdio',
-                        'call_id': call or ''}
+                        'thread_id': thread, 'usage': usage, 'reasoning_effort': effort,
+                        'transport': 'app-server-stdio', 'call_id': call or ''}
             parsed['_provider'] = provider
             dur_ms = int((time.monotonic() - started_monotonic) * 1000)
             ctx_val = agent_runtime.context.get() or {}

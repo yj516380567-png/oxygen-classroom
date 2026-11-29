@@ -1367,6 +1367,19 @@ def send_chat_message(
     provider_kind = 'local-skill'
 
     if settings().ai_mode == 'live':
+        from . import story_pipeline, task_models
+        pref_role = (skill_view.get('mapped_roles') or ['research'])[0]
+        if pref_role in {'notice', 'media'}:
+            pref_role = 'notice'
+        elif pref_role in {'recognize', 'respond'}:
+            pref_role = 'guidance'
+        elif pref_role in {'daily', 'care'}:
+            pref_role = 'daily'
+        else:
+            pref_role = 'research'
+        pref_map = task_models.preferences(db, teacher.id, thread.class_id)
+        chosen_codex_model = pref_map.get(pref_role) or story_pipeline.model_for(pref_role) or None
+        chosen_effort = task_models.effort_for(pref_role, pref_map, 'medium')
         try:
             with scope(thread.class_id, thread.id, skill_id, f'多会话对话 · {skill_view["name"]}', kb_hits=kb_hits):
                 set_kb_hits(kb_hits)
@@ -1374,7 +1387,8 @@ def send_chat_message(
                     settings().text_model,
                     messages,
                     schema=CHAT_REPLY_SCHEMA,
-                    effort='medium',
+                    effort=chosen_effort,
+                    codex_model=chosen_codex_model,
                 )
             prov = out.get('_provider') or {}
             reply_text = str(out.get('reply') or '').strip()

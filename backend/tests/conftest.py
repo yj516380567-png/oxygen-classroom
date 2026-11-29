@@ -9,6 +9,7 @@ os.environ["OFFICE_SAMPLE"] = "false"
 os.environ["TEXT_PROVIDER"] = "dashscope"
 os.environ["VISION_PROVIDER"] = "dashscope"
 os.environ["CODEX_HOME"] = str(ROOT / 'codex-home')
+os.environ["CODEX_PERSIST_THREADS"] = "false"
 os.environ["DATABASE_URL"] = f"sqlite:///{ROOT / 'test.db'}"
 os.environ["STORAGE_PATH"] = str(ROOT / "media")
 os.environ["LOCAL_ASR_ENABLED"] = "false"
