@@ -4,8 +4,6 @@ import {
   Check,
   Cpu,
   Database,
-  Edit3,
-  FileText,
   KeyRound,
   Loader2,
   Plus,
@@ -18,27 +16,26 @@ import {
 import { api, Child, Observation } from "./api";
 import { Dialog } from "./visuals";
 import { WorkspaceData } from "./WorkspaceData";
-import { AgentStudioPanel } from "./AgentStudioPanel";
+import { AgentHubDrawer } from "./AgentHubDrawer";
+import { officePartners, type OfficeSkillId } from "./officeData";
 import {
   createCustomProvider,
   createKnowledgeEntry,
   type CustomModelProvider,
   deleteCustomProvider,
   deleteKnowledgeEntry,
-  loadClassAgents,
   loadCustomProviders,
   readLocalCustomKnowledge,
   readLocalHiddenKnowledge,
-  resetRolePrompt,
   restoreHiddenKnowledge,
-  saveRolePrompt,
   testCustomProvider,
 } from "./studioStore";
 
 export type WorkspaceTool = {
-  kind: "knowledge" | "models" | "prompts" | "agents" | "data";
-  role?: string;
-  tab?: "manage" | "collaborate";
+  kind: "knowledge" | "models" | "hub" | "data";
+  tab?: "chat" | "skills" | "logs";
+  skillId?: OfficeSkillId;
+  prompt?: string;
 };
 export type ModelSelection = Partial<Record<ModelRole, string>> & {
   _efforts?: Partial<Record<ModelRole, string>>;
@@ -76,25 +73,9 @@ type Knowledge = {
   hidden_count?: number;
   editable?: boolean;
 };
-type Prompt = {
-  id: string;
-  name: string;
-  title: string;
-  engine: string;
-  inputs: string;
-  prompt_text: string;
-  source_text?: string;
-  bindings?: Record<string, string>;
-  joint_order?: string;
-  has_custom_prompt?: boolean;
-  is_builtin?: boolean;
-};
-type Prompts = { version: string; note: string; execution_rules: string; roles: Prompt[]; editable?: boolean };
-
 const tools = [
-  { kind: "agents", label: "伙伴与协作", icon: Users },
-  { kind: "models", label: "模型与 API", icon: Cpu },
-  { kind: "prompts", label: "提示词", icon: FileText },
+  { kind: "hub", label: "智能体中枢", icon: Users },
+  { kind: "models", label: "模型接入", icon: Cpu },
   { kind: "knowledge", label: "知识库", icon: BookOpen },
   { kind: "data", label: "数据管理", icon: Database },
 ] as const;
@@ -107,20 +88,20 @@ const categories = [
 ] as const;
 
 const roleLabels: Record<string, string> = {
-  media: "媒师傅",
-  notice: "实师傅",
-  guidance: "识主任＋励主任",
-  recognize: "识主任",
-  respond: "励主任",
-  daily: "日志老师",
-  research: "教研老师",
+  media: "素材取证",
+  notice: "观察记录",
+  guidance: "解读与回应",
+  recognize: "成长解读",
+  respond: "教育回应",
+  daily: "生活实录",
+  research: "教研归档",
 };
 
 const API_PRESETS = [
-  { label: "DeepSeek", name: "DeepSeek-V3", base_url: "https://api.deepseek.com/v1", model_id: "deepseek-chat", vision: false },
+  { label: "深度求索", name: "DeepSeek-V3", base_url: "https://api.deepseek.com/v1", model_id: "deepseek-chat", vision: false },
   { label: "通义千问", name: "通义千问 Plus", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model_id: "qwen-plus", vision: false },
-  { label: "Kimi 月之暗面", name: "Kimi k2", base_url: "https://api.moonshot.cn/v1", model_id: "moonshot-v1-8k", vision: false },
-  { label: "本地 Ollama", name: "本地 Ollama", base_url: "http://127.0.0.1:11434/v1", model_id: "qwen2.5:7b", vision: false },
+  { label: "月之暗面", name: "Kimi k2", base_url: "https://api.moonshot.cn/v1", model_id: "moonshot-v1-8k", vision: false },
+  { label: "本地模型", name: "本地 Ollama", base_url: "http://127.0.0.1:11434/v1", model_id: "qwen2.5:7b", vision: false },
 ] as const;
 
 const efforts: Record<string, string> = { minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
@@ -205,7 +186,8 @@ export function WorkspaceToolPanel({
   children,
   canEdit = true,
   onClose,
-  onAgentsChanged,
+  onJumpDaily,
+  onOpenObservationInput,
   onSimulateHandoffs,
   notice,
 }: {
@@ -214,16 +196,33 @@ export function WorkspaceToolPanel({
   children: Child[];
   canEdit?: boolean;
   onClose: () => void;
-  onAgentsChanged?: () => void;
+  onJumpDaily: () => void;
+  onOpenObservationInput: () => void;
   onSimulateHandoffs?: (pairs: { source: string; target: string }[]) => void;
   notice: (message: string, error?: boolean) => void;
 }) {
+  if (tool.kind === "hub") {
+    return (
+      <AgentHubDrawer
+        open
+        classId={classId}
+        canEdit={canEdit}
+        initialTab={tool.tab}
+        initialSkillId={tool.skillId}
+        initialPrompt={tool.prompt}
+        onClose={onClose}
+        onJumpDaily={onJumpDaily}
+        onOpenObservationInput={onOpenObservationInput}
+        notice={notice}
+        onSimulateHandoffs={onSimulateHandoffs}
+        renderRoleModels={(skillId) => <PartnerModels key={skillId} classId={classId} skillId={skillId} canEdit={canEdit} notice={notice} />}
+      />
+    );
+  }
   const path = `/office/${tool.kind}?class_id=${encodeURIComponent(classId)}`;
   const meta = tools.find((link) => link.kind === tool.kind) || tools[0];
   const subtitles: Partial<Record<WorkspaceTool["kind"], string>> = {
-    models: "接入任意 OpenAI 兼容自定义模型 API，并为各岗位设置默认模型。",
-    agents: "自由添加或移除 3D 教室 AI 伙伴，设定提示词与多伙伴接力协作。",
-    prompts: "随时在线修改各岗位提示词，支持一键恢复系统原版。",
+    models: "管理可供各岗位使用的模型接口。",
     knowledge: "随时为本班添加园本/班本知识条目，或移出不需要的条目。",
   };
   return (
@@ -234,27 +233,6 @@ export function WorkspaceToolPanel({
         )}
         {tool.kind === "models" && (
           <ModelsPanel path={path} classId={classId} canEdit={canEdit} notice={notice} />
-        )}
-        {tool.kind === "prompts" && (
-          <PromptsPanel
-            path={path}
-            classId={classId}
-            initialRole={tool.role}
-            canEdit={canEdit}
-            onAgentsChanged={onAgentsChanged}
-            notice={notice}
-          />
-        )}
-        {tool.kind === "agents" && (
-          <AgentStudioPanel
-            classId={classId}
-            canEdit={canEdit}
-            initialAgentId={tool.role}
-            initialTab={tool.tab}
-            onAgentsChanged={onAgentsChanged}
-            onSimulateHandoffs={onSimulateHandoffs}
-            notice={notice}
-          />
         )}
         {tool.kind === "data" && <WorkspaceData classId={classId} children={children} notice={notice} />}
       </section>
@@ -451,7 +429,7 @@ function KnowledgePanel({
             </label>
           </div>
           <label className="studio-full-field">
-            核心内容（AI 伙伴与多伙伴协作时会自动参考）
+            核心内容（供伙伴与接力任务参考）
             <textarea
               rows={3}
               value={kbBody}
@@ -584,7 +562,6 @@ function ModelsPanel({
   notice: (message: string, error?: boolean) => void;
 }) {
   const { data, error, retry } = useToolData<Catalog>(path);
-  const [draft, setDraft] = useState<ModelSelection | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Custom API providers state
@@ -607,7 +584,7 @@ function ModelsPanel({
       setProviders(res.providers);
       setProvidersLocalOnly(res.localOnly);
     } catch (err) {
-      setProvidersError((err as Error).message || "读取自定义 API 列表失败");
+      setProvidersError((err as Error).message || "读取自定义接口 列表失败");
     }
   }
 
@@ -619,26 +596,9 @@ function ModelsPanel({
 
   const allowEdit = canEdit && data.editable;
 
-  // Merge locally-saved custom API choices into catalog preview if backend hasn't restarted yet
-  const existingChoiceIds = new Set(data.choices.map((c) => c.id));
-  const extraChoices = providers
-    .filter((p) => p.enabled && !existingChoiceIds.has(p.choice_id))
-    .map((p) => ({
-      id: p.choice_id,
-      title: `${p.name} (${p.model_id}) · 自定义 API`,
-      default: false,
-      modalities: p.supports_vision ? ["text", "image"] : ["text"],
-      efforts: [] as string[],
-      custom: true,
-    }));
-  const mergedCatalog: Catalog = {
-    ...data,
-    choices: [...extraChoices, ...data.choices],
-  };
-
   async function handleAddApi() {
     if (!apiName.trim() || !apiUrl.trim() || !apiModelId.trim()) {
-      notice("请完整填写模型名称、API Base URL 与 Model ID", true);
+      notice("请完整填写模型名称、接口地址和模型标识", true);
       return;
     }
     setBusy(true);
@@ -664,7 +624,7 @@ function ModelsPanel({
           : `已接入自定义模型「${res.provider.name}」，现在可分配给任意岗位`,
       );
     } catch (err) {
-      notice((err as Error).message || "接入自定义 API 失败", true);
+      notice((err as Error).message || "接入自定义接口 失败", true);
     } finally {
       setBusy(false);
     }
@@ -710,33 +670,16 @@ function ModelsPanel({
     }
   }
 
-  async function save() {
-    setBusy(true);
-    try {
-      await api(`/office/model-preferences?class_id=${encodeURIComponent(classId)}`, {
-        method: "PUT",
-        body: JSON.stringify({ selection: draft || {} }),
-      });
-      setDraft(null);
-      notice("已保存本班的个人默认配置");
-      retry();
-    } catch (reason) {
-      notice((reason as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="models-studio-stack">
-      <section className="custom-api-section" aria-label="自定义模型 API 接入">
+      <section className="custom-api-section" aria-label="自定义模型接口">
         <div className="studio-section-bar">
           <div>
             <h3>
-              <KeyRound size={15} /> 自定义模型 API 接入（OpenAI 兼容）
+              <KeyRound size={15} /> 自定义模型接口
             </h3>
             <p className="muted">
-              支持接入 DeepSeek、通义千问、Kimi、OpenAI、中转站或本地 Ollama，密钥在服务端加密存储并脱敏展示。
+              支持接入兼容的云端或本地模型。密钥在服务端加密存储。
             </p>
           </div>
           {allowEdit && (
@@ -746,7 +689,7 @@ function ModelsPanel({
               onClick={() => setShowAddApi((v) => !v)}
             >
               {showAddApi ? <X size={14} /> : <Plus size={14} />}
-              {showAddApi ? "收起" : "接入自定义 API"}
+              {showAddApi ? "收起" : "接入自定义接口"}
             </button>
           )}
         </div>
@@ -762,7 +705,7 @@ function ModelsPanel({
 
         {providersLocalOnly && (
           <p className="studio-local-hint" role="status">
-            当前后台进程尚未重启，自定义 API 仅作前端预览（出于安全，明文密钥不会写入浏览器缓存）；重启后端后即启用服务端加密存储与真实调用。
+            当前后台进程尚未重启，自定义接口 仅作前端预览（出于安全，明文密钥不会写入浏览器缓存）；重启后端后即启用服务端加密存储与真实调用。
           </p>
         )}
 
@@ -797,7 +740,7 @@ function ModelsPanel({
                 />
               </label>
               <label>
-                Model ID
+                模型标识
                 <input
                   type="text"
                   maxLength={140}
@@ -807,7 +750,7 @@ function ModelsPanel({
                 />
               </label>
               <label>
-                API Base URL（OpenAI 兼容）
+                兼容接口地址
                 <input
                   type="url"
                   maxLength={360}
@@ -817,7 +760,7 @@ function ModelsPanel({
                 />
               </label>
               <label>
-                API Key（本地 Ollama 可留空）
+                接口密钥（本地模型可留空）
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -833,7 +776,7 @@ function ModelsPanel({
                 checked={apiVision}
                 onChange={(e) => setApiVision(e.target.checked)}
               />
-              该模型支持图片理解（可用于媒师傅素材识图）
+              该模型支持图片理解（可用于观察记录员识图）
             </label>
             <div className="button-row">
               <button type="button" className="button primary" disabled={busy} onClick={handleAddApi}>
@@ -887,300 +830,68 @@ function ModelsPanel({
             })}
           </ul>
         ) : (
-          <p className="muted">尚未接入自定义 API，当前使用系统内置模型。点击右上角「接入自定义 API」即可扩展。</p>
+          <p className="muted">尚未接入自定义接口，当前使用系统内置模型。点击右上角「接入自定义接口」即可扩展。</p>
         )}
       </section>
 
-      <div className="studio-divider" />
-
-      <section>
-        <h3>我的岗位默认配置</h3>
-        <ModelRows
-          data={mergedCatalog}
-          roles={Object.values(taskRoles).flat()}
-          visual
-          disabled={busy || !allowEdit}
-          selection={draft ?? mergedCatalog.preferences}
-          onChange={setDraft}
-        />
-        {mergedCatalog.message && (
-          <p>
-            {mergedCatalog.message}{" "}
-            <button type="button" className="text-button" onClick={retry}>
-              重新读取
-            </button>
-          </p>
-        )}
-        {allowEdit && (
-          <div className="button-row">
-            <button className="button" disabled={busy} onClick={() => setDraft({})}>
-              恢复系统默认
-            </button>
-            <button className="button primary" disabled={busy || draft === null} onClick={save}>
-              保存默认配置
-            </button>
-          </div>
-        )}
-      </section>
     </div>
   );
 }
 
-// =============================================================================
-// Editable Prompts Panel (Inline Save + Reset to System Default + Custom Agents)
-// =============================================================================
-
-function PromptsPanel({
-  path,
-  classId,
-  initialRole,
-  canEdit,
-  onAgentsChanged,
-  notice,
-}: {
-  path: string;
+function PartnerModels({ classId, skillId, canEdit, notice }: {
   classId: string;
-  initialRole?: string;
+  skillId: OfficeSkillId;
   canEdit: boolean;
-  onAgentsChanged?: () => void;
   notice: (message: string, error?: boolean) => void;
 }) {
-  const { data, error, retry } = useToolData<Prompts>(path);
-  const [extraAgents, setExtraAgents] = useState<Prompt[]>([]);
-  const [extraLocalOnly, setExtraLocalOnly] = useState(false);
-  const [roleId, setRoleId] = useState(initialRole || "media");
-  const [source, setSource] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [draftText, setDraftText] = useState("");
+  const query = `class_id=${encodeURIComponent(classId)}`;
+  const { data, error, retry } = useToolData<Catalog>(`/office/models?${query}`);
+  const [draft, setDraft] = useState<ModelSelection | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copiedKey, setCopiedKey] = useState("");
-
-  useEffect(() => {
-    let alive = true;
-    loadClassAgents(classId)
-      .then(({ agents, localOnly }) => {
-        if (!alive) return;
-        setExtraLocalOnly(localOnly);
-        setExtraAgents(
-          agents.map((a) => ({
-            id: a.id,
-            name: a.name,
-            title: a.title,
-            engine: a.engine,
-            inputs: "教师交办任务、前序伙伴交接与本班知识库",
-            prompt_text: a.prompt_text,
-            has_custom_prompt: a.has_custom_prompt,
-            is_builtin: a.is_builtin,
-          })),
-        );
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [classId, data]);
-
-  useEffect(() => {
-    if (!copiedKey) return;
-    const timer = window.setTimeout(() => setCopiedKey(""), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copiedKey]);
+  const roles = officePartners.find((partner) => partner.skillId === skillId)?.modelRoles ?? [];
 
   if (!data) return <Loading error={error} retry={retry} />;
 
-  // In server mode, `/office/prompts` is authoritative; only overlay local-preview edits when backend is un-restarted.
-  const localMap = new Map(extraAgents.map((a) => [a.id, a]));
-  const mergedRoles: Prompt[] = data.roles.map((r) => {
-    if (!extraLocalOnly) return r;
-    const ov = localMap.get(r.id);
-    if (ov && ov.has_custom_prompt && ov.prompt_text) {
-      return { ...r, name: ov.name || r.name, title: ov.title || r.title, prompt_text: ov.prompt_text, has_custom_prompt: true };
-    }
-    return r;
-  });
-  for (const extra of extraAgents) {
-    if (!extra.is_builtin && !mergedRoles.some((r) => r.id === extra.id)) {
-      mergedRoles.push(extra);
-    }
-  }
-
-  const role = mergedRoles.find((item) => item.id === roleId) || mergedRoles[0];
-  if (!role) return <p>暂无可查看的岗位提示词。</p>;
-
-  const allowEdit = canEdit && data.editable !== false;
-  const currentCopyKey = `${role.id}:${source ? "source" : "web"}`;
-  const copied = copiedKey === currentCopyKey;
-  const contents = (source && role.source_text) || role.prompt_text;
-
-  function startEdit() {
-    setSource(false);
-    setDraftText(role.prompt_text);
-    setEditing(true);
-  }
-
-  async function savePrompt() {
-    if (draftText.trim().length < 4) {
-      notice("提示词内容请至少填写 4 个字", true);
-      return;
-    }
+  const editable = canEdit && data.editable;
+  async function saveModels() {
+    if (!draft) return;
     setBusy(true);
     try {
-      await saveRolePrompt(classId, role.id, draftText.trim());
-      setEditing(false);
+      await api(`/office/model-preferences?${query}`, {
+        method: "PUT",
+        body: JSON.stringify({ selection: draft }),
+      });
+      notice("已保存本班的个人默认模型");
       retry();
-      onAgentsChanged?.();
-      notice(`已保存「${role.name}」的提示词`);
-    } catch (err) {
-      notice((err as Error).message || "保存提示词失败", true);
+    } catch (issue) {
+      notice((issue as Error).message, true);
     } finally {
       setBusy(false);
     }
-  }
-
-  async function resetPrompt() {
-    setBusy(true);
-    try {
-      await resetRolePrompt(classId, role.id);
-      setEditing(false);
-      retry();
-      onAgentsChanged?.();
-      notice(`已恢复「${role.name}」的系统原版提示词`);
-    } catch (err) {
-      notice((err as Error).message || "恢复原版失败", true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(editing ? draftText : contents);
-      setCopiedKey(currentCopyKey);
-      notice("已复制提示词");
-    } catch {
-      notice("可以选中提示词文字复制", true);
-    }
-  }
-
-  function download() {
-    const body = mergedRoles
-      .map((item) =>
-        [item.name, item.inputs, item.source_text ? `扣子原文\n${item.source_text}` : "", `网页运行版\n${item.prompt_text}`]
-          .filter(Boolean)
-          .join("\n\n"),
-      )
-      .join("\n\n");
-    const url = URL.createObjectURL(
-      new Blob([`${data!.version}\n\n${data!.execution_rules}\n\n${body}`], { type: "text/plain;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "见芽OPC-岗位提示词.txt";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return (
-    <div className="workspace-prompts">
-      <nav className="workspace-roles" aria-label="选择提示词岗位">
-        {mergedRoles.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={role.id === item.id}
-            onClick={() => {
-              setRoleId(item.id);
-              setSource(false);
-              setEditing(false);
-            }}
-          >
-            {item.name}
-            {item.has_custom_prompt && <em className="studio-pill-badge">已改</em>}
-            <small>{item.title}</small>
-          </button>
-        ))}
-      </nav>
-      <section className="office-prompt-view">
-        <header className="workspace-prompt-heading">
-          <h3>
-            {role.name} · {role.title}
-            {role.has_custom_prompt && <em className="studio-pill-badge">班本自定义</em>}
-          </h3>
-          <small>{data.version}</small>
-        </header>
-        <p>接收 {role.inputs}</p>
-        {role.source_text && !editing && (
-          <nav className="workspace-tool-tabs" aria-label="提示词版本">
-            <button type="button" aria-pressed={!source} onClick={() => setSource(false)}>
-              {role.engine === "program" ? "程序规则" : "网页运行版"}
-            </button>
-            <button type="button" aria-pressed={source} onClick={() => setSource(true)}>
-              扣子原文
-            </button>
-          </nav>
-        )}
-        {!source && role.joint_order && !editing && <p>{role.joint_order}</p>}
-        {editing ? (
-          <textarea
-            className="prompt-live-editor"
-            rows={12}
-            value={draftText}
-            aria-label={`编辑 ${role.name} 的提示词`}
-            onChange={(e) => setDraftText(e.target.value)}
-          />
-        ) : (
-          <pre>{contents}</pre>
-        )}
-        {!source && role.bindings && !editing && (
-          <details>
-            <summary>输入字段与交接</summary>
-            <dl className="office-prompt-bindings">
-              {Object.entries(role.bindings).map(([key, value]) => (
-                <div key={key}>
-                  <dt>{key}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        )}
-        {!source && role.engine !== "program" && !editing && (
-          <details>
-            <summary>共同执行约定</summary>
-            <p>{data.execution_rules}</p>
-          </details>
-        )}
+    <section className="hub-model-settings">
+      <h3>任务默认模型</h3>
+      <ModelRows data={data} roles={[...roles]} visual disabled={busy || !editable}
+        selection={draft ?? data.preferences} onChange={setDraft} />
+      {editable && (
         <div className="button-row">
-          {allowEdit && !editing && (
-            <button type="button" className="button primary" onClick={startEdit}>
-              <Edit3 size={14} /> 编辑提示词
-            </button>
-          )}
-          {allowEdit && editing && (
-            <>
-              <button type="button" className="button primary" disabled={busy} onClick={savePrompt}>
-                {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />} 保存提示词
-              </button>
-              <button type="button" className="button" disabled={busy} onClick={() => setEditing(false)}>
-                取消
-              </button>
-            </>
-          )}
-          {allowEdit && role.has_custom_prompt && role.is_builtin !== false && (
-            <button type="button" className="button" disabled={busy} onClick={resetPrompt}>
-              <RotateCcw size={14} /> 恢复系统原版
-            </button>
-          )}
-          <button className={`button ${copied ? "copied" : ""}`} onClick={copy}>
-            {copied && <Check size={14} />}
-            {copied ? "已复制" : "复制当前内容"}
-          </button>
-          <button className="button" onClick={download}>
-            下载全部提示词
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            const next = { ...(draft ?? data.preferences) };
+            const efforts = { ...next._efforts };
+            for (const role of roles) {
+              delete next[role];
+              delete efforts[role];
+            }
+            setDraft({ ...next, _efforts: efforts });
+          }}>恢复本岗位默认</button>
+          <button type="button" className="button primary" disabled={busy || !draft} onClick={saveModels}>
+            {busy ? "保存中…" : "保存模型配置"}
           </button>
         </div>
-      </section>
-    </div>
+      )}
+    </section>
   );
 }
 
@@ -1362,7 +1073,7 @@ function ModelRows({
               </select>
             </label>
             {!options.length && (
-              <small>{provider === "codex" ? "当前账号没有返回适用模型，可上方接入自定义 API" : "此岗位由后台模型提供，也可上方接入自定义 API"}</small>
+              <small>{provider === "codex" ? "当前账号没有返回适用模型，可上方接入自定义接口" : "此岗位由后台模型提供，也可上方接入自定义接口"}</small>
             )}
           </fieldset>
         );

@@ -28,7 +28,11 @@ from .table_sync import day, safe_text
 router = APIRouter(prefix='/api/growth')
 LOCAL = ZoneInfo('Asia/Shanghai')
 DOMAINS = ('健康','科学','语言','艺术','社会')
-MONTH = {'theme':'主题','moments':'多元的成长瞬间','review':'月度综合评价'}
+# Monthly theme is class-wide (filled ONCE per class per month, shared by all children & synced to the 3D Felt Wall!).
+# Each child only maintains their own 2 personal monthly sections: moments & review.
+MONTH = {'moments':'多元的成长瞬间','review':'月度综合评价'}
+MONTH_ALL = {'theme':'主题', **MONTH}
+CLASS_THEME_CHILD_ID = '__class__'
 TERM = {
     'work':'我行我棒作品秀','family':'亲亲热热一家人','story':'绿藤学习故事','trail':'成长足迹',
     'change':'我的变化我的成长','projects':'项目活动','outdoors':'绿野小驴友','fitness':'体测数据',
@@ -82,6 +86,7 @@ class GrowthMedia(Base):
 class PeriodInput(BaseModel):
     version: int = Field(ge=0)
     theme: str = Field(default='',max_length=160)
+    theme_intro: str = Field(default='',max_length=2400)
     start: str
     end: str
 
@@ -124,6 +129,24 @@ class Save(BaseModel):
     confirm: bool = False
 
 
+class AutoMapInput(BaseModel):
+    scope: Literal['child', 'class'] = 'child'
+    child_id: str | None = None
+    use_ai: bool = True
+    overwrite_drafts: bool = True
+
+
+class MappedSectionAI(BaseModel):
+    section: str
+    title: str = ''
+    text: str = ''
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class FullMapAI(BaseModel):
+    sections: list[MappedSectionAI] = Field(default_factory=list)
+
+
 class Generated(BaseModel):
     title: str
     text: str
@@ -150,8 +173,12 @@ def dates(period):
 def period_view(db,class_id,period):
     start,end,sections=dates(period)
     row=db.get(GrowthPeriod,(class_id,period))
+    intro_row=db.get(GrowthSection,(class_id,CLASS_THEME_CHILD_ID,period,'theme'))
+    theme_intro=''
+    if intro_row and isinstance(intro_row.content, dict):
+        theme_intro=str(intro_row.content.get('text') or '').strip()
     return {'id':period,'start':row.start if row else start.isoformat(),'end':row.end if row else end.isoformat(),
-            'theme':row.theme if row else '', 'version':row.version if row else 0,
+            'theme':row.theme if row else '', 'theme_intro':theme_intro, 'version':row.version if row else 0,
             'type':'month' if sections is MONTH else 'term','sections':sections}
 
 
@@ -171,14 +198,24 @@ def eligible_children(db,class_id):
 
 def observation_evidence(db,row,include_photos):
     from .routes import observation_assets
-    story=row.analysis.get('story') or {}
+    analysis=row.analysis or {}
+    story=analysis.get('story') or {}
+    quotes=[str(q.get('text') or '').strip() for q in (analysis.get('quotes') or []) if isinstance(q, dict) and str(q.get('text') or '').strip()]
+    clues=[str(i.get('clue') or '').strip() for i in (analysis.get('interpretations') or []) if isinstance(i, dict) and str(i.get('clue') or '').strip()]
     media=[]
+    transcripts=[]
+    has_video=False
     originals=original_media_allowed(row.class_id)
     assets=observation_assets(db,row) if include_photos else []
     for asset in assets:
-        if asset.kind=='video' and originals:
-            media.append({'id':asset.id,'kind':'video','url':f'/api/assets/{asset.id}/content',
-                          'poster':f'/api/assets/{asset.id}/frames/0?variant=raw' if asset.frames else ''})
+        if asset.kind=='video':
+            has_video=True
+            if originals:
+                media.append({'id':asset.id,'kind':'video','url':f'/api/assets/{asset.id}/content',
+                              'poster':f'/api/assets/{asset.id}/frames/0?variant=raw' if asset.frames else ''})
+        for seg in (asset.transcript or []):
+            if isinstance(seg, dict) and str(seg.get('text') or '').strip():
+                transcripts.append(str(seg['text']).strip())
         if asset.kind!='image' or (not originals and not asset.privacy_reviewed):
             continue
         for index,frame in enumerate(asset.frames):
@@ -191,8 +228,19 @@ def observation_evidence(db,row,include_photos):
         else:
             if originals:
                 media.append({'id':asset.id,'kind':'image','url':f'/api/assets/{asset.id}/content'})
+    notice_txt = str(story.get('notice') or row.notes or '').strip()
+    recognize_txt = str(story.get('recognize') or '').strip()
+    respond_txt = str(story.get('respond') or '').strip()
+    transcript_txt = ' '.join(transcripts)[:400]
+    rich_parts = [notice_txt]
+    if quotes and quotes[0] not in notice_txt:
+        rich_parts.append(f'幼儿原话：“{quotes[0]}”')
+    if transcript_txt and transcript_txt[:24] not in notice_txt:
+        rich_parts.append(f'视频/音频实录：{transcript_txt}')
     return {'id':'observation:'+row.id,'record_id':row.id,'kind':'observation',
-            'day':day(row.observed_at),'title':row.title,'text':(story.get('notice') or row.notes)[:1600],
+            'day':day(row.observed_at),'title':row.title,'text':'\n'.join(p for p in rich_parts if p)[:1600],
+            'recognize':recognize_txt[:600],'respond':respond_txt[:500],'quotes':quotes[:3],
+            'clues':clues[:4],'has_video':has_video,'transcript':transcript_txt,
             'activity':row.activity,'media':media[:12],'photos':[item for item in media if item['kind']=='image'][:6]}
 
 
@@ -245,14 +293,14 @@ def term_evidence(db,class_id,child_id,current,items):
                 confirmed.append((row,None))
     result=[]
     for row,period in confirmed:
-        if row.section not in MONTH:
+        if row.section not in MONTH_ALL:
             continue
         content=Draft.model_validate(row.content)
         text='；'.join(filter(None,[content.text,*[d.text for d in content.domains.values()],*[m.caption for m in content.moments]]))
         if text:
             result.append({'id':f'month:{row.period}:{row.section}','record_id':row.period,
                 'kind':'month','day':period.end if period else dates(row.period)[1].isoformat(),
-                'title':f'{row.period} {MONTH[row.section]}','text':text[:1600],'activity':'','photos':[]})
+                'title':f'{row.period} {MONTH_ALL[row.section]}','text':text[:1600],'activity':'','photos':[]})
     return [*items,*sorted(result,key=lambda item:item['day'],reverse=True)]
 
 
@@ -278,10 +326,14 @@ def candidate_sources(section, items):
         return [entry for entry in items if entry['kind']=='observation']
     items=[entry for entry in items if not entry.get('waiting') and entry['kind']!='upload']
     if section in {'family','fitness','outdoors','work','projects'}:
-        terms={'family':('家庭','家园亲子','亲子'),'fitness':('体测','身高','体重','立定跳远','坐位体前屈'),
-            'outdoors':('绿野小驴友','徒步','远足'),'work':('作品','绘画','美工区','搭建作品'),
-            'projects':('项目活动','项目探究','项目学习')}[section]
-        return [item for item in items if any(word in item['activity']+' '+item['title']+' '+item['text'] for word in terms)]
+        terms={
+            'family':('家庭','家园亲子','亲子','妈妈','爸爸','家人','回家','入园','离园','告别','角色区','过家家','安抚','小熊'),
+            'fitness':('体测','身高','体重','立定跳远','坐位体前屈','双脚跳','折返跑','网球掷远'),
+            'outdoors':('绿野小驴友','徒步','远足','户外','自然角','落叶','枫叶','松果','阳光','平衡木','草地','散步','生态瓶','苔藓'),
+            'work':('作品','绘画','美工区','搭建作品','建构区','拓印','水彩','蜡笔','拼贴','手工','彩虹桥','轨道','小屋','书签','长卷','积木'),
+            'projects':('项目活动','项目探究','项目学习','探究','豆芽','蜗牛','放大镜','天平','测量','寻宝','地图','坡道','透明片','光影','实验','对比','观察表','向日葵'),
+        }[section]
+        return [item for item in items if any(word in f"{item.get('activity','')} {item.get('title','')} {item.get('text','')} {item.get('recognize','')}" for word in terms)]
     return items
 
 
@@ -292,7 +344,8 @@ def valid_version(row,version):
 
 def section_key(class_id,child_id,period,section):
     _,_,sections=dates(period)
-    if section not in sections:
+    valid = MONTH_ALL if sections is MONTH else sections
+    if section not in valid:
         raise HTTPException(404,'手册栏目不存在')
     return class_id,child_id,period,section
 
@@ -361,6 +414,9 @@ moments仅引用有媒体的同一记录。文字不足时省略，避免根据�
                                               photo_id=asset['id'] if asset.get('kind')!='video' else '',
                                               media_id=asset['id']))
             if section!='moments' or moments:
+                if not moments and section in {'work','story','trail','change','projects','outdoors','family','summary'}:
+                    matched_entries = [supplied[ref] for ref in model.source_ids if ref in supplied]
+                    moments = _moments_from_sources(matched_entries or chosen, 4)
                 return Draft(title=material_text(model.title)[:160] or heading,
                     text=material_text(model.text)[:4500],manual=manual,
                     source_ids=list(dict.fromkeys(ref for ref in model.source_ids if ref in supplied))[:20],
@@ -376,11 +432,360 @@ moments仅引用有媒体的同一记录。文字不足时省略，避免根据�
                                   photo_id=asset['id'] if asset.get('kind')!='video' else '',media_id=asset['id']))
         return Draft(title=heading,manual=manual,moments=moments),'material'
     if section=='review':
-        return Draft(title=heading,manual=manual,source_ids=[x['id'] for x in sources],
-                     domains={name:DomainNote() for name in DOMAINS}),'material'
+        auto_r = _auto_review_from_evidence(items, heading, child.name)
+        auto_r.manual = manual
+        return auto_r, 'material'
+    auto_sec = _auto_map_section(section, items, heading, child.name, period.get('theme', ''))
+    if auto_sec is not None:
+        auto_sec.manual = manual
+        return auto_sec, 'material'
     title=period['theme'] if section=='theme' and period['theme'] else heading
     text='\n'.join(f'{item["day"]} · {item["text"][:420]}' for item in sources)
     return Draft(title=title,text=text,manual=manual,source_ids=[x['id'] for x in sources]),'material'
+
+
+def _auto_moments_from_evidence(evidence: list[dict], heading: str) -> Draft:
+    moments = []
+    for entry in candidate_sources('moments', evidence)[:6]:
+        media = entry.get('media') or entry.get('photos') or []
+        if not media:
+            continue
+        asset = media[0]
+        moments.append(
+            Moment(
+                source_id=entry['id'],
+                caption=entry['text'][:1200],
+                photo_id=asset['id'] if asset.get('kind') != 'video' else '',
+                media_id=asset['id'],
+            )
+        )
+    return Draft(title=heading, moments=moments)
+
+
+def _auto_review_from_evidence(evidence: list[dict], heading: str, child_name: str = '') -> Draft:
+    domain_keywords = {
+        '健康': ('户外', '平衡', '动作', '午睡', '午餐', '进餐', '体温', '饮水', '一日生活', '如厕', '肌肉', '精细'),
+        '科学': ('自然', '探究', '放大镜', '建构', '桥', '轨道', '天平', '豆芽', '蜗牛', '坡道', '透明片', '地图', '测量', '好奇'),
+        '语言': ('阅读', '绘本', '故事', '表达', '倾听', '讲述', '原话', '分享', '续编'),
+        '艺术': ('美工', '画', '拓印', '蜡笔', '水彩', '拼贴', '树叶', '松果', '颜色', '感受', '表现', '音乐'),
+        '社会': ('合作', '同伴', '角色', '协商', '情绪', '安抚', '分享', '整理', '图书管理员', '毛毡墙', '适应', '入托'),
+    }
+    domains: dict[str, DomainNote] = {}
+    used_ids: list[str] = []
+    for name in DOMAINS:
+        kws = domain_keywords[name]
+        matched = [
+            e for e in evidence
+            if e.get('kind') != 'upload'
+            and any(k in f"{e.get('activity', '')} {e.get('title', '')} {e.get('text', '')}" for k in kws)
+        ][:3]
+        if matched:
+            snippets = [f"「{m['title']}」：{m['text'][:110]}" for m in matched]
+            domains[name] = DomainNote(text='；'.join(snippets)[:1400], source_ids=[m['id'] for m in matched])
+            used_ids.extend(m['id'] for m in matched)
+        else:
+            domains[name] = DomainNote()
+    if not used_ids and evidence:
+        top = [e for e in evidence if e.get('kind') != 'upload'][:3]
+        used_ids = [e['id'] for e in top]
+    unique_ids = list(dict.fromkeys(used_ids))[:12]
+    obs_titles = [e['title'] for e in evidence if e.get('kind') == 'observation'][:3]
+    summary = (
+        f"本月围绕班级主题，{child_name or '幼儿'}在{'、'.join(f'《{t}》' for t in obs_titles)}等活动中展现出真实而专注的成长足迹，以下结合具体观察与生活实录呈现五大领域表现。"
+        if obs_titles
+        else "结合本月一日生活与观察记录整理月度综合表现。"
+    )
+    return Draft(title=heading, text=summary, source_ids=unique_ids, domains=domains)
+
+
+def _moments_from_sources(sources: list[dict], limit: int = 4) -> list[Moment]:
+    out: list[Moment] = []
+    seen: set[str] = set()
+    for entry in sources:
+        if entry['id'] in seen:
+            continue
+        media = entry.get('media') or entry.get('photos') or []
+        if not media:
+            continue
+        asset = media[0]
+        seen.add(entry['id'])
+        caption = f"《{entry['title']}》：{entry['text'][:240]}" if entry.get('title') else entry['text'][:240]
+        out.append(
+            Moment(
+                source_id=entry['id'],
+                caption=caption[:1200],
+                photo_id=asset['id'] if asset.get('kind') != 'video' else '',
+                media_id=asset['id'],
+            )
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _auto_map_section(
+    section: str,
+    evidence: list[dict],
+    heading: str,
+    child_name: str = '',
+    period_theme: str = '',
+) -> Draft | None:
+    """Intelligently map real observations, video analyses, care & daily logs into ANY month/term section."""
+    if section == 'moments':
+        d = _auto_moments_from_evidence(evidence, heading)
+        return d if d.moments else None
+    if section == 'review':
+        if not any(e.get('kind') != 'upload' for e in evidence):
+            return None
+        return _auto_review_from_evidence(evidence, heading, child_name)
+
+    matched = candidate_sources(section, evidence)
+    if not matched:
+        return None
+
+    who = child_name or '宝贝'
+    if section == 'work':
+        picks = matched[:4]
+        lines = [
+            f"· {e['day']}《{e['title']}》（{e.get('activity') or '创作'}）：{e['text'].splitlines()[0][:160]}"
+            + (f" —— 发展亮点：{e['recognize'][:110]}" if e.get('recognize') else '')
+            for e in picks
+        ]
+        text = f"本学期，{who}在美工与建构创作中留下了许多富有想象力的作品：\n" + '\n'.join(lines)
+        return Draft(
+            title=f'{who}的{heading}',
+            text=text[:4500],
+            source_ids=[e['id'] for e in picks],
+            moments=_moments_from_sources(picks, 4),
+        )
+
+    if section == 'story':
+        picks = matched[:3]
+        blocks = []
+        for idx, e in enumerate(picks, 1):
+            part = [f"【学习故事 {idx} · {e['day']}《{e['title']}》】", f"看见：{e['text'][:280]}"]
+            if e.get('quotes'):
+                part.append(f"原话实录：“{e['quotes'][0]}”")
+            if e.get('recognize'):
+                part.append(f"读懂：{e['recognize'][:220]}")
+            if e.get('respond'):
+                part.append(f"支持：{e['respond'][:200]}")
+            blocks.append('\n'.join(part))
+        return Draft(
+            title=f'{who}的{heading}',
+            text='\n\n'.join(blocks)[:4500],
+            source_ids=[e['id'] for e in picks],
+            moments=_moments_from_sources(picks, 4),
+        )
+
+    if section == 'trail':
+        chron = sorted(matched, key=lambda x: (x.get('day') or '', x['id']))
+        picks = chron[:8]
+        lines = [
+            f"· {e['day']} · [{e.get('activity') or e['title']}] {e['title']}：{e['text'].splitlines()[0][:140]}"
+            for e in picks
+        ]
+        text = f"按时间轴回望本学期，{who}一步步踏实走过的成长足迹：\n" + '\n'.join(lines)
+        return Draft(
+            title=f'{who}的{heading}',
+            text=text[:4500],
+            source_ids=[e['id'] for e in picks],
+            moments=_moments_from_sources(list(reversed(picks)), 4),
+        )
+
+    if section == 'change':
+        chron = sorted(matched, key=lambda x: (x.get('day') or '', x['id']))
+        early = chron[0]
+        late = chron[-1]
+        picks = [early] if early['id'] == late['id'] else [early, late]
+        care_hits = [e for e in chron if e['kind'] == 'care'][:2]
+        for ch in care_hits:
+            if ch['id'] not in {p['id'] for p in picks}:
+                picks.append(ch)
+        if early['id'] != late['id']:
+            text = (
+                f"从学期前期到近期，可以清晰看见{who}点点滴滴的成长变化：\n"
+                f"· 学期初段（{early['day']} · {early['title']}）：{early['text'].splitlines()[0][:160]}\n"
+                f"· 近期表现（{late['day']} · {late['title']}）：{late['text'].splitlines()[0][:180]}\n"
+                + (f"· 回应照护中的突破：{care_hits[0]['text'][:160]}\n" if care_hits else '')
+                + f"整体来看，{who}在自主尝试、情绪调节与同伴互动的节奏上都更加舒展自信。"
+            )
+        else:
+            text = f"本学期重点成长印记（{late['day']} · {late['title']}）：{late['text'][:280]}"
+        return Draft(
+            title=f'{who} · {heading}',
+            text=text[:4500],
+            source_ids=[e['id'] for e in picks][:10],
+            moments=_moments_from_sources(picks, 3),
+        )
+
+    if section == 'projects':
+        picks = matched[:4]
+        lines = [
+            f"· {e['day']}《{e['title']}》：{e['text'].splitlines()[0][:170]}"
+            + (f"（原话：“{e['quotes'][0]}”）" if e.get('quotes') else '')
+            for e in picks
+        ]
+        theme_line = f"围绕班级主题「{period_theme}」，" if period_theme else "在班级项目探究中，"
+        text = f"{theme_line}{who}持续投入观察与验证：\n" + '\n'.join(lines)
+        return Draft(
+            title=f'{who}的{heading}',
+            text=text[:4500],
+            source_ids=[e['id'] for e in picks],
+            moments=_moments_from_sources(picks, 4),
+        )
+
+    if section == 'outdoors':
+        picks = matched[:4]
+        lines = [
+            f"· {e['day']}《{e['title']}》：{e['text'].splitlines()[0][:170]}"
+            for e in picks
+        ]
+        text = f"走出教室拥抱自然与阳光，{who}在户外与自然角留下了这些鲜活发现：\n" + '\n'.join(lines)
+        return Draft(
+            title=f'{who} · {heading}',
+            text=text[:4500],
+            source_ids=[e['id'] for e in picks],
+            moments=_moments_from_sources(picks, 4),
+        )
+
+    if section == 'family':
+        picks = matched[:4]
+        lines = [
+            f"· {e['day']}（{e['title']}）：{e['text'].splitlines()[0][:170]}"
+            for e in picks
+        ]
+        text = f"家园携手与温暖依恋的珍贵瞬间：\n" + '\n'.join(lines)
+        return Draft(
+            title=f'{who} · {heading}',
+            text=text[:4500],
+            source_ids=[e['id'] for e in picks],
+            moments=_moments_from_sources(picks, 3),
+        )
+
+    if section == 'fitness':
+        picks = matched[:4]
+        lines = [f"· {e['day']}（{e['title']}）：{e['text'].splitlines()[0][:160]}" for e in picks]
+        text = "以下为本学期已记录的体测与运动实测摘录（具体身高/体重数值如尚未录入，请在下方补充实测数据）：\n" + '\n'.join(lines)
+        return Draft(title=heading, text=text[:4500], source_ids=[e['id'] for e in picks])
+
+    # Default / summary (期末综述): weave observations + care + monthly review + daily life
+    obs_picks = [e for e in matched if e['kind'] == 'observation'][:4]
+    month_picks = [e for e in matched if e['kind'] == 'month'][:2]
+    care_picks = [e for e in matched if e['kind'] == 'care'][:2]
+    daily_picks = [e for e in matched if e['kind'] == 'daily'][:2]
+    used = [*obs_picks, *month_picks, *care_picks, *daily_picks][:10]
+    titles = '、'.join(f'《{e["title"]}》' for e in obs_picks[:3])
+    parts = [
+        f"这一学期，{who}在氧气教室的一日生活与自由探索中稳步舒展。"
+        + (f"从{titles}等真实观察片段中，我们看见了孩子专注而独特的学习方式。" if titles else ""),
+    ]
+    if obs_picks and obs_picks[0].get('recognize'):
+        parts.append(f"核心发展亮点：{obs_picks[0]['recognize'][:220]}")
+    if care_picks:
+        parts.append(f"一日照护与情绪成长：在「{care_picks[0]['title']}」等日常回应中，{care_picks[0]['text'][:150]}")
+    if month_picks:
+        parts.append(f"月度成长汇总印证：{month_picks[0]['text'][:180]}")
+    elif daily_picks:
+        parts.append(f"日常班况印象：{daily_picks[0]['text'][:140]}")
+    parts.append(f"愿新学期里，我们继续跟随{who}的好奇微光，在温暖陪伴中迎接更多自主成长的惊喜。")
+    return Draft(
+        title=f'{who} · {heading}',
+        text='\n'.join(parts)[:4500],
+        source_ids=[e['id'] for e in used],
+        moments=_moments_from_sources(obs_picks, 3),
+    )
+
+
+def _ai_full_map_child(
+    db: Session,
+    child: Child,
+    current: dict,
+    evidence: list[dict],
+    target_sections: list[str],
+) -> tuple[dict[str, Draft], str]:
+    """Use AI to map ALL target sections of one child's handbook in a single call, with verified source_ids."""
+    config = settings()
+    mapped: dict[str, Draft] = {}
+    mode = 'auto'
+    if config.ai_mode == 'live' and config.app_mode != 'demo' and target_sections:
+        originals = original_media_allowed(child.class_id)
+        def safe(t: str) -> str:
+            return t if originals else safe_text(t, db, child.class_id)
+
+        non_upload = [e for e in evidence if e.get('kind') != 'upload' and not e.get('waiting')][:24]
+        ai_sections = [s for s in target_sections if s not in {'fitness', 'moments', 'review'}]
+        if non_upload and ai_sections:
+            payload = {
+                '周期': current['id'],
+                '班级主题': safe(current.get('theme', '')),
+                '待映射栏目': {s: current['sections'][s] for s in ai_sections},
+                '全量原始记录（含观察/视频实录/照护/班况/月度手册）': [
+                    {
+                        'id': e['id'],
+                        'day': e['day'],
+                        'kind': e['kind'],
+                        'activity': e.get('activity', ''),
+                        'title': safe(e['title']),
+                        'text': safe(e['text'][:420]),
+                        'recognize': safe(e.get('recognize', '')[:220]),
+                    }
+                    for e in non_upload
+                ],
+            }
+            messages = [
+                {
+                    'role': 'system',
+                    'content': (
+                        '你是幼儿园成长手册智能整理助理。根据提供的本学期/本月真实观察记录、视频实录、照护记录和生活日志，'
+                        '自动把最贴切的素材分别映射到各个栏目，生成自然温暖、有行为细节的中文初稿，避免老师重复填写。'
+                        '规则：1) 严格以输入事实为据，绝不编造未发生事件或体测数值；2) 每栏必须附带真实匹配的 source_ids；'
+                        '3) 某栏目若确实缺乏对应资料，请不要强行凑数（跳过该栏即可）。'
+                    ),
+                },
+                {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},
+            ]
+            db.rollback()
+            try:
+                with scope(child.class_id, child.id, 'assemble', f'AI 一键映射成长手册（{current["id"]}）'):
+                    res = ai.chat(
+                        config.text_model,
+                        messages,
+                        schema=FullMapAI.model_json_schema(),
+                        purpose='text',
+                        effort='medium',
+                        codex_model=config.codex_guidance_model,
+                    )
+                res.pop('_provider', None)
+                parsed = FullMapAI.model_validate(res)
+                by_id = {e['id']: e for e in non_upload}
+                for item in parsed.sections:
+                    sec = item.section
+                    if sec not in ai_sections or not item.text.strip():
+                        continue
+                    valid_ids = [sid for sid in dict.fromkeys(item.source_ids) if sid in by_id][:12]
+                    if not valid_ids:
+                        continue
+                    matched_entries = [by_id[sid] for sid in valid_ids]
+                    mapped[sec] = Draft(
+                        title=safe(item.title).strip()[:160] or f"{child.name} · {current['sections'][sec]}",
+                        text=safe(item.text).strip()[:4500],
+                        source_ids=valid_ids,
+                        moments=_moments_from_sources(matched_entries, 4),
+                    )
+                if mapped:
+                    mode = 'ai'
+            except (ValidationError, ai.AnalysisError, OSError):
+                db.rollback()
+
+    # Fill any remaining unmapped sections deterministically from real evidence
+    for sec in target_sections:
+        if sec in mapped:
+            continue
+        fallback = _auto_map_section(sec, evidence, current['sections'][sec], child.name, current.get('theme', ''))
+        if fallback is not None:
+            mapped[sec] = fallback
+    return mapped, mode
 
 
 @router.get('')
@@ -393,11 +798,197 @@ def overview(class_id:str,period:str,child_id:str|None=None,teacher=Depends(curr
     counts={name:sum(row.state=='confirmed' and row.section==name for row in rows) for name in current['sections']}
     payload={'period':current,'progress':counts,'total':len(active),'rubric':rubric_view(db,class_id)}
     if child_id:
-        care_media.child_for(db,class_id,child_id)
-        payload.update(sections={section:section_view(next((row for row in rows if
-            row.section==section and row.child_id==child_id),None)) for section in current['sections']},
-            evidence=source_pool(db,class_id,child_id,period))
+        child_obj = care_media.child_for(db,class_id,child_id)
+        evidence = source_pool(db,class_id,child_id,period)
+        sections_out = {}
+        for section in current['sections']:
+            existing_row = next((row for row in rows if row.section==section and row.child_id==child_id), None)
+            if existing_row:
+                sections_out[section] = section_view(existing_row)
+            else:
+                auto_draft = _auto_map_section(
+                    section, evidence, current['sections'][section], child_obj.name, current.get('theme', '')
+                )
+                if auto_draft is not None:
+                    sections_out[section] = {
+                        'version': 0,
+                        'content': auto_draft.model_dump(),
+                        'state': 'draft',
+                        'auto_synced': True,
+                    }
+                else:
+                    sections_out[section] = section_view(None)
+        payload.update(sections=sections_out, evidence=evidence)
     return payload
+
+
+@router.post('/auto-map')
+def auto_map_handbook(
+    class_id: str,
+    period: str,
+    body: AutoMapInput,
+    teacher=Depends(current_teacher),
+    db: Session = Depends(get_db),
+):
+    """One-click AI/smart extraction from observations, video analyses, care & daily logs into ALL sections."""
+    require_class(teacher, class_id)
+    require_editor(teacher)
+    current = period_view(db, class_id, period)
+    daily.lock_class(db, class_id)
+    if body.scope == 'child':
+        if not body.child_id:
+            raise HTTPException(422, '请先选择幼儿')
+        targets = [care_media.child_for(db, class_id, body.child_id)]
+    else:
+        targets = [child for child in eligible_children(db, class_id) if child.consent]
+
+    section_keys = list(current['sections'].keys())
+    mapped_children = 0
+    mapped_sections = 0
+    mapped_media = 0
+    skipped_confirmed = 0
+    used_mode = 'auto'
+
+    for child in targets:
+        evidence = source_pool(db, class_id, child.id, period)
+        if not evidence:
+            continue
+        existing_rows = {
+            r.section: r
+            for r in db.query(GrowthSection).filter_by(class_id=class_id, child_id=child.id, period=period).all()
+        }
+        eligible_sections = []
+        for sec in section_keys:
+            row = existing_rows.get(sec)
+            if row and row.state == 'confirmed':
+                skipped_confirmed += 1
+                continue
+            if row and not body.overwrite_drafts:
+                continue
+            eligible_sections.append(sec)
+        if not eligible_sections:
+            continue
+
+        if body.scope == 'child' and body.use_ai:
+            mapped_map, used_mode = _ai_full_map_child(db, child, current, evidence, eligible_sections)
+        else:
+            mapped_map = {}
+            for sec in eligible_sections:
+                draft_obj = _auto_map_section(sec, evidence, current['sections'][sec], child.name, current.get('theme', ''))
+                if draft_obj is not None:
+                    mapped_map[sec] = draft_obj
+
+        child_touched = False
+        for sec, draft_obj in mapped_map.items():
+            row = existing_rows.get(sec)
+            if row and row.state == 'confirmed':
+                continue
+            if not row:
+                row = GrowthSection(
+                    class_id=class_id,
+                    child_id=child.id,
+                    period=period,
+                    section=sec,
+                    version=1,
+                    state='draft',
+                    content=draft_obj.model_dump(),
+                    actor=teacher.id,
+                    updated_at=now(),
+                )
+                db.add(row)
+            else:
+                row.content = draft_obj.model_dump()
+                row.version += 1
+                row.actor = teacher.id
+                row.updated_at = now()
+            mapped_sections += 1
+            mapped_media += len(draft_obj.moments)
+            child_touched = True
+        if child_touched:
+            mapped_children += 1
+
+    audit(
+        db,
+        teacher,
+        'growth_handbook_auto_mapped',
+        period,
+        scope=body.scope,
+        mode=used_mode,
+        children=mapped_children,
+        sections=mapped_sections,
+    )
+    db.commit()
+    return {
+        'ok': True,
+        'mode': used_mode,
+        'period': period,
+        'scope': body.scope,
+        'mapped_children': mapped_children,
+        'mapped_sections': mapped_sections,
+        'mapped_media': mapped_media,
+        'skipped_confirmed': skipped_confirmed,
+    }
+
+
+@router.post('/sync-month')
+def sync_month_from_observations(class_id:str, period:str, teacher=Depends(current_teacher), db:Session=Depends(get_db)):
+    """Sync all children's confirmed observations & photos of the month into GrowthHandbook without overwriting confirmed edits."""
+    require_class(teacher, class_id)
+    require_editor(teacher)
+    current = period_view(db, class_id, period)
+    if current['type'] != 'month':
+        raise HTTPException(422, '仅支持按月份同步观察记录到月度手册')
+    daily.lock_class(db, class_id)
+    active = [child for child in eligible_children(db, class_id) if child.consent]
+    synced_children = 0
+    synced_moments = 0
+    for child in active:
+        evidence = source_pool(db, class_id, child.id, period)
+        if not evidence:
+            continue
+        touched = False
+        # 1. Sync moments (append newly confirmed photo observations without erasing teacher edits!)
+        m_key = (class_id, child.id, period, 'moments')
+        m_row = db.get(GrowthSection, m_key)
+        auto_m = _auto_moments_from_evidence(evidence, MONTH['moments'])
+        if auto_m.moments:
+            if not m_row:
+                m_row = GrowthSection(
+                    class_id=class_id, child_id=child.id, period=period, section='moments',
+                    version=1, state='draft', content=auto_m.model_dump(), actor=teacher.id, updated_at=now(),
+                )
+                db.add(m_row)
+                synced_moments += len(auto_m.moments)
+                touched = True
+            else:
+                cur_draft = Draft.model_validate(m_row.content)
+                seen_src = {m.source_id for m in cur_draft.moments}
+                additions = [m for m in auto_m.moments if m.source_id not in seen_src]
+                if additions:
+                    cur_draft.moments = [*cur_draft.moments, *additions][:12]
+                    m_row.content = cur_draft.model_dump()
+                    m_row.version += 1
+                    m_row.actor = teacher.id
+                    m_row.updated_at = now()
+                    synced_moments += len(additions)
+                    touched = True
+        # 2. Pre-fill review draft if empty
+        r_key = (class_id, child.id, period, 'review')
+        r_row = db.get(GrowthSection, r_key)
+        if not r_row and any(e.get('kind') != 'upload' for e in evidence):
+            auto_r = _auto_review_from_evidence(evidence, MONTH['review'], child.name)
+            db.add(
+                GrowthSection(
+                    class_id=class_id, child_id=child.id, period=period, section='review',
+                    version=1, state='draft', content=auto_r.model_dump(), actor=teacher.id, updated_at=now(),
+                )
+            )
+            touched = True
+        if touched:
+            synced_children += 1
+    audit(db, teacher, 'growth_month_synced', period, children=synced_children, moments=synced_moments)
+    db.commit()
+    return {'ok': True, 'synced_children': synced_children, 'synced_moments': synced_moments}
 
 
 @router.put('/period')
@@ -423,6 +1014,24 @@ def set_period(class_id:str,period:str,body:PeriodInput,teacher=Depends(current_
     else:
         row.version+=1
     row.start,row.end,row.theme=body.start,body.end,body.theme.strip()
+    if sections is MONTH:
+        intro_key=(class_id,CLASS_THEME_CHILD_ID,period,'theme')
+        intro_row=db.get(GrowthSection,intro_key)
+        intro_text=body.theme_intro.strip()
+        if intro_text or intro_row:
+            if not intro_row:
+                intro_row=GrowthSection(
+                    class_id=class_id,child_id=CLASS_THEME_CHILD_ID,period=period,section='theme',
+                    version=1,state='confirmed',
+                    content=Draft(title=row.theme or '本月主题',text=intro_text).model_dump(),
+                    actor=teacher.id,updated_at=now(),
+                )
+                db.add(intro_row)
+            else:
+                intro_row.version+=1
+                intro_row.state='confirmed'
+                intro_row.content=Draft(title=row.theme or '本月主题',text=intro_text).model_dump()
+                intro_row.actor,intro_row.updated_at=teacher.id,now()
     audit(db,teacher,'growth_period_saved',period)
     db.commit()
     return period_view(db,class_id,period)
@@ -483,7 +1092,7 @@ def save(child_id:str,period:str,section:str,class_id:str,body:Save,
     valid_version(row,body.version)
     data=clean_draft(body.content,source_pool(db,class_id,child_id,period),section)
     if body.confirm and not (data.text.strip() or data.manual.strip() or any(m.caption.strip() for m in data.moments)
-            or any(d.text.strip() for d in data.domains.values()) or (section=='theme' and data.title.strip()!=MONTH['theme'] and data.title.strip())):
+            or any(d.text.strip() for d in data.domains.values()) or (section=='theme' and data.title.strip()!=MONTH_ALL['theme'] and data.title.strip())):
         raise HTTPException(422,'先补充栏目内容，再确认完成')
     if not row:
         row=GrowthSection(class_id=class_id,child_id=child_id,period=period,section=section)

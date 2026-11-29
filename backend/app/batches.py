@@ -394,6 +394,35 @@ def subjects(batch_id:str,body:Assignments,teacher=Depends(current_teacher),db:S
     db.commit(); return batch_data(db,batch)
 
 
+@router.post('/{batch_id}/auto-match-faces')
+def auto_match_faces(batch_id: str, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    from .identity import matching_enabled, suggest_faces
+
+    require_editor(teacher)
+    batch = get_batch(db, teacher, batch_id)
+    if not matching_enabled():
+        raise HTTPException(409, '本地人脸识别服务尚未启用，请检查本地 SFace 模型配置')
+    active_ids = enrolled_ids(db, batch.class_id)
+    media_rows = db.query(BatchMedia).filter(
+        BatchMedia.batch_id == batch.id,
+        BatchMedia.status == 'ready',
+        BatchMedia.kind.in_(['image', 'video']),
+    ).all()
+    matched = 0
+    for m in media_rows:
+        people = copy.deepcopy(m.people or [])
+        if not people or not m.frames:
+            continue
+        suggest_faces(db, batch, m, m.frames, people)
+        for p in people:
+            if p.get('suggested_child_id'):
+                matched += 1
+        m.people = people
+    audit(db, teacher, 'batch_face_auto_match', batch.id, matched=matched)
+    db.commit()
+    return {'matched': matched, 'enrolled_count': len(active_ids), 'batch': batch_data(db, batch)}
+
+
 @router.post('/{batch_id}/full-video')
 def request_full_video(batch_id:str, body:FullVideoInput, teacher=Depends(current_teacher), db:Session=Depends(get_db)):
     from .full_video import VERSION

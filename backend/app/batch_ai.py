@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-from . import ai, learning_methods, research, task_models, teacher_guidance
+from . import ai, learning_methods, research, skills_center, task_models, teacher_guidance
 from .compass_rules import RULES, RULE_VERSION
 from .config import original_media_allowed, settings
 from .media import Storage
@@ -74,9 +74,11 @@ def extract_shared_events(db, batch, media_list, children, note_cache, commit, s
     """Call the media model once per batch, then index its facts by source for existing readers."""
     originals = original_media_allowed(batch.class_id)
     notes = anonymous_text(batch.notes, db, children)
+    media_override = skills_center.effective_skill_override_for_role(db, batch.class_id, 'media')
     key = digest({
         "originals": originals,
         'notes': notes, 'children': batch.child_ids, 'prompt': revision('media', selection=selection),
+        'media_override': media_override,
         'media': [{'id': m.id, 'sha': m.sha256, 'frames': m.frames, 'people': m.people,
                    'transcript': m.transcript, 'work_only': bool(m.events.get('work_only')),
                    'video': m.events.get('full_video',{}).get('input_key')} for m in media_list],
@@ -151,10 +153,20 @@ def extract_shared_events(db, batch, media_list, children, note_cache, commit, s
                 content.extend([{'type': 'text', 'text': f'source_id={source_id}'},
                                 {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' +
                                     base64.b64encode(picture).decode()}}])
+        media_kb_hits = skills_center.hybrid_retrieve_knowledge(
+            db,
+            batch.class_id,
+            topic or '观察取证',
+            mounted_groups=skills_center.mounted_kb_groups_for_role(db, batch.class_id, 'media'),
+            limit=4,
+        )
+        media_sys = execution_prompt('media')
+        if media_override:
+            media_sys += '\n\n【本班「观察记录员」自定义补充要求（须严格遵守上述证据与 JSON 格式规范）】：\n' + media_override
         commit()  # Release the read transaction before telemetry and model I/O.
-        with scope(batch.class_id, batch.id, 'media', '提取共享素材的事实与证据'):
+        with scope(batch.class_id, batch.id, 'media', '提取共享素材的事实与证据', kb_hits=media_kb_hits):
             result = ai.chat(settings().vision_model if images else settings().text_model,
-                             [{'role': 'system', 'content': execution_prompt('media')},
+                             [{'role': 'system', 'content': media_sys},
                               {'role': 'user', 'content': content if images else content[0]['text']}],
                              purpose='vision' if images else 'text', effort=task_models.effort_for('media',selection,'medium'),
                              strict_effort=bool((selection or {}).get('_efforts',{}).get('media')),
@@ -337,7 +349,12 @@ def generate_item(db, batch, item, save_checkpoint, selection=None):
         input_data['video_evidence'] = video_evidence
         input_data['video_context'] = video_context
     guidance = [g for g in (teacher_guidance.context(observation_text) if live else []) if g.get('id') not in hidden_kb]
-    class_kb = office_studio.class_custom_knowledge(db, batch.class_id, observation_text, stage='respond', limit=4) if live else []
+    mounted_interp = skills_center.mounted_kb_groups_for_role(db, batch.class_id, 'respond')
+    hybrid_hits = skills_center.hybrid_retrieve_knowledge(db, batch.class_id, observation_text, mounted_groups=mounted_interp, limit=5) if live else []
+    class_kb = (
+        [{'id': h['id'], 'title': h['title'], 'body': h['excerpt'], 'source': h['source'], 'custom': h['custom']} for h in hybrid_hits]
+        or (office_studio.class_custom_knowledge(db, batch.class_id, observation_text, stage='respond', limit=4) if live else [])
+    )
     methods = {}
     if live:
         # Media events can omit quotes while the original note still contains
@@ -354,7 +371,7 @@ def generate_item(db, batch, item, save_checkpoint, selection=None):
     if class_kb:
         guide_data['class_knowledge'] = class_kb
     custom_prompts = {
-        role_key: office_studio.custom_role_prompt_override(db, batch.class_id, role_key)
+        role_key: skills_center.effective_skill_override_for_role(db, batch.class_id, role_key)
         for role_key in ('notice', 'recognize', 'respond')
     }
     from .child_memory import public_source, retrieve as child_history
@@ -443,7 +460,7 @@ def generate_item(db, batch, item, save_checkpoint, selection=None):
         payload = {**payload, 'method_notes': {name: methods[name] for name in method_roles}}
         if video_evidence:
             prompt += '\n\n' + VIDEO_WRITING[role]
-        with scope(batch.class_id, batch.id, role, labels[role]):
+        with scope(batch.class_id, batch.id, role, labels[role], kb_hits=hybrid_hits):
             value = ai.chat(settings().text_model,
                             [{'role': 'system', 'content': prompt},
                              {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}],

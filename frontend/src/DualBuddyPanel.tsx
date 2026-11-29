@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import {
   concludeDiscussion,
-  createDiscussion,
+  startDiscussion as openDiscussion,
   type DiscussionAnchorKind,
   type DiscussionEvidence,
   type DiscussionSession,
@@ -76,20 +76,19 @@ export function DualBuddyPanel({
     setBusy(true);
     setAdoptedDone(false);
     try {
-      const created = await createDiscussion(classId, {
+      const created = await openDiscussion(classId, {
         mode: "dual",
         anchor_kind: anchorKind,
         anchor_id: anchorId,
         topic: topic || "当前记录双视角快评",
         participant_ids: selectedPairIds,
-        auto_start: true,
         localSnapshot: {
           anchor_kind: anchorKind,
           anchor_id: anchorId,
           child: childMeta || null,
           evidences,
         },
-      });
+      }, setSession);
       setSession(created);
       const initialChecks = created.turns
         .filter((t) => t.speaker_kind === "agent")
@@ -213,10 +212,11 @@ export function DualBuddyPanel({
             )}
           </div>
 
-          {session && (
+          {busy && !session && <p role="status">正在打开对话，可以先写下补充内容。</p>}
+          {(busy || session) && (
             <>
               <div className="dual-buddy-turns">
-                {session.turns.map((turn) => {
+                {session?.turns.map((turn) => {
                   if (turn.speaker_kind === "teacher") {
                     return (
                       <div key={turn.id} className="discussion-teacher-bubble">
@@ -284,12 +284,11 @@ export function DualBuddyPanel({
                       }
                     }}
                     placeholder="老师插一句：补充背景或追问两位搭子（如：这周已经发生三次类似冲突）…"
-                    disabled={busy}
                   />
                   <button
                     type="button"
                     className="icon-btn primary"
-                    disabled={busy || !interjection.trim()}
+                    disabled={busy || !session || !interjection.trim()}
                     onClick={() => void nextRound()}
                     aria-label="发送补充并进入下一轮"
                   >

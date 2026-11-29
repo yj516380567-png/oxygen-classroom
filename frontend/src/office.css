@@ -250,4 +250,212 @@
 }
 
 .office-first-person .office-3d-renderer[data-dragging]{cursor:grabbing}
+.office-layout-edit .office-3d-renderer { touch-action: none; }
+.office-layout-edit .office-3d-renderer[data-pointed] { cursor: grab; }
+.office-layout-edit .office-3d-renderer[data-dragging] { cursor: grabbing; }
 .office-scene-tools>button:disabled{opacity:.45;cursor:default}
+.office-view-pill,.oxygen-class-pill,.office-mode-switch button{white-space:nowrap;flex-shrink:0}
+
+/* 3D Wall Smart TV Floating Remote Drawer */
+.office-tv-drawer{
+  position:fixed;right:20px;top:74px;bottom:20px;width:min(390px,calc(100vw - 32px));z-index:48;
+  display:grid;grid-template-rows:auto auto 1fr auto;gap:12px;
+  padding:18px;border-radius:20px;background:rgba(253,251,247,.96);
+  border:1px solid #d9e3d5;box-shadow:0 20px 50px rgba(24,42,32,.18);color:#274133;overflow:hidden
+}
+.tv-drawer-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.tv-eyebrow{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:#4a7158;letter-spacing:.02em}
+.tv-drawer-head h3{margin:3px 0 0;font-size:18px;color:#1f382b}
+.tv-head-actions{display:flex;align-items:center;gap:6px}
+.tv-cycle-btn{
+  display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;
+  border:1px solid #d4dfd0;background:#f5f8f2;color:#4c6657;font-size:12px;font-weight:600;cursor:pointer
+}
+.tv-cycle-btn.on{background:#e6f2e8;border-color:#96bfa2;color:#215438}
+.office-tv-drawer .icon-close{
+  width:30px;height:30px;border-radius:9px;border:1px solid #dce5d8;background:#fff;
+  display:grid;place-items:center;color:#4d6558;cursor:pointer
+}
+.tv-channel-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.tv-channel-tabs button{
+  position:relative;display:grid;gap:2px;text-align:left;padding:8px 10px;border-radius:11px;
+  border:1px solid #dce5d8;background:#f7faf5;color:#486052;cursor:pointer;transition:all .15s
+}
+.tv-channel-tabs button small{font-size:10.5px;font-weight:700;opacity:.75}
+.tv-channel-tabs button span{font-size:12.5px;font-weight:700}
+.tv-channel-tabs button.active{background:#2f5d46;border-color:#2f5d46;color:#fff}
+.tv-dot-badge{
+  position:absolute;top:6px;right:7px;min-width:17px;height:17px;padding:0 5px;border-radius:999px;
+  background:#d25e3c;color:#fff;font-size:10.5px;display:grid;place-items:center
+}
+.tv-channel-tabs button.active .tv-dot-badge{background:#fff;color:#b84525}
+.tv-drawer-body{overflow-y:auto;padding-right:2px}
+.tv-section{display:grid;gap:12px}
+.tv-kpi-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tv-kpi{
+  display:grid;gap:3px;padding:10px;border-radius:12px;background:#f4f8f1;border:1px solid #dce6d8
+}
+.tv-kpi small{font-size:11.5px;color:#5a6f62}
+.tv-kpi strong{font-size:18px;color:#214633}
+.tv-kpi.alert{background:#fff3ee;border-color:#f0cbbd}
+.tv-kpi.alert strong{color:#b13f22}
+.tv-subhead{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#425d4e}
+.tv-alert-list{display:grid;gap:8px}
+.tv-alert-row{
+  display:grid;gap:4px;padding:10px 12px;border-radius:11px;background:#fff;border:1px solid #e2e9df;border-left:3.5px solid #c99449
+}
+.tv-alert-row.high{border-left-color:#c95638;background:#fffcfa}
+.tv-alert-row>div{display:flex;align-items:center;gap:7px}
+.tv-alert-row p{margin:0;font-size:12.5px;color:#4f6457;line-height:1.5}
+.tv-pill{font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:#f8ebd4;color:#825314}
+.tv-pill.high{background:#fde5dc;color:#a83d22}
+.tv-moment-card,.tv-challenge-card{
+  display:grid;gap:9px;padding:12px;border-radius:14px;background:#fff;border:1px solid #dfe7db
+}
+.tv-moment-card img{width:100%;height:190px;object-fit:cover;border-radius:10px;background:#e8efe5}
+.tv-moment-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#627568}
+.tv-zone-pill{padding:2px 8px;border-radius:999px;background:#eaf3e7;color:#27563d;font-weight:650;font-size:11.5px}
+.tv-case-pill{padding:2px 8px;border-radius:6px;background:#2f5d46;color:#fff;font-weight:700;font-size:11.5px}
+.tv-moment-card h4,.tv-challenge-card h4{margin:0;font-size:15px;color:#213a2d;line-height:1.45}
+.tv-moment-card blockquote{
+  margin:0;padding:9px 11px;border-radius:9px;background:#f4f8f0;border-left:3px solid #679776;
+  font-size:13px;line-height:1.6;color:#355141
+}
+.tv-pager{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:#546a5d}
+.tv-cue,.tv-decode{margin:0;font-size:13px;line-height:1.6;color:#445a4d}
+.tv-contrast{display:grid;gap:8px}
+.tv-contrast>div{padding:9px 11px;border-radius:10px;font-size:12.5px;line-height:1.55}
+.tv-contrast .fail{background:#fff4f0;border:1px solid #f0d0c5;color:#6f3628}
+.tv-contrast .success{background:#f1f9f2;border:1px solid #cbe4cf;color:#235236}
+.tv-contrast p{margin:3px 0 0}
+.tv-actions{display:grid;gap:8px}
+.tv-actions .button{justify-content:center}
+.tv-muted{margin:0;padding:14px;border-radius:11px;background:#f4f8f2;font-size:13px;color:#4d6456;line-height:1.6}
+.tv-drawer-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid #e3eae0
+}
+.tv-drawer-foot small{font-size:11.5px;color:#657a6d}
+
+/* Shared layout for the classroom's agent hub and compact controls. */
+.oxygen-hub { min-width: 0; max-height: calc(100dvh - 32px); }
+.oxygen-hub-header { align-items: flex-start !important; }
+.oxygen-hub-heading { min-width: 0; flex-wrap: wrap; }
+.oxygen-hub-nav { max-width: 100%; flex-wrap: wrap; }
+.oxygen-hub-nav button,
+.oxygen-hub-header > button,
+.oxygen-hub button svg { flex-shrink: 0; }
+.oxygen-hub-columns {
+  display: grid;
+  grid-template-columns: minmax(160px, 232px) minmax(0, 1fr);
+}
+.oxygen-hub-columns > div { min-width: 0; min-height: 0; }
+.oxygen-hub input:not([type="checkbox"]),
+.oxygen-hub textarea { min-width: 0; max-width: 100%; }
+.oxygen-hub button { overflow-wrap: anywhere; }
+.oxygen-hub button > div { min-width: 0; }
+.oxygen-hub p, .oxygen-hub pre { overflow-wrap: anywhere; }
+.hub-settings-fold {
+  padding: 12px 14px;
+  border: 1px solid #ded7c9;
+  border-radius: 12px;
+  background: #fff;
+}
+.hub-settings-fold > summary { cursor: pointer; font-weight: 700; }
+.hub-settings-fold[open] > summary { margin-bottom: 12px; }
+.hub-model-settings h3 { margin: 0 0 8px; font-size: 13px; }
+.hub-collab .studio-chain-flow { margin: 8px 0; padding: 0; list-style: none; }
+.hub-collab .studio-collab-controls { flex-wrap: wrap; }
+.scene-mode .office-header > .office-brand { min-width: 0; flex-shrink: 1; }
+.scene-mode .office-scene-tools { min-width: 0; }
+.scene-bottom-tools { box-sizing: border-box; max-width: calc(100vw - 20px); }
+.scene-bottom-tools button { position: relative; }
+.scene-bottom-tools b { white-space: nowrap; }
+.office-compact-workbench { display: none !important; }
+
+@media (max-width: 750px) {
+  .oxygen-hub-backdrop { padding: 8px !important; }
+  .oxygen-hub { height: min(780px, calc(100dvh - 16px)) !important; max-height: calc(100dvh - 16px); }
+  .oxygen-hub-header { padding: 10px !important; gap: 8px !important; }
+  .oxygen-hub-heading { gap: 5px !important; }
+  .oxygen-hub-nav { gap: 3px !important; }
+  .oxygen-hub-nav button { padding: 6px 8px !important; }
+  .oxygen-hub-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .oxygen-hub-chat > div:first-child { max-height: min(145px, 22dvh); }
+  .oxygen-hub-roles > div:first-child {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px !important;
+  }
+  .oxygen-hub-roles > div:first-child > div:first-child { grid-column: 1 / -1; }
+  .oxygen-hub-roles > div:first-child > button { padding: 7px 9px !important; }
+  .oxygen-hub-roles > div:first-child > button > div:not(:first-child),
+  .oxygen-hub-roles > div:first-child > button > div:first-child > span:nth-child(2) { display: none; }
+  .oxygen-hub-roles > div:first-child > button > div:first-child { gap: 5px; flex-wrap: wrap; }
+  .oxygen-hub-columns > div:nth-child(2) { padding-inline: 10px; }
+}
+
+@media (max-width: 1020px) {
+  .scene-mode .office-header .office-mode-switch { display: none !important; }
+  .scene-mode .office-header .office-view-pill > span,
+  .scene-mode .office-header .office-light-pill > span,
+  .scene-mode .office-header .tools-popover-trigger > span,
+  .scene-mode .office-header .tools-chevron { display: none; }
+  .scene-mode .office-header .office-scene-tools { gap: 4px; }
+  .scene-mode .office-header .office-scene-tools button { justify-content: center; }
+  .scene-mode .office-header .office-brand { overflow: hidden; }
+  .scene-mode .office-header .tools-popover-menu { max-width: calc(100vw - 32px); }
+  .scene-mode .office-header .oxygen-class-pill { display: none; }
+  .office-compact-workbench { display: block !important; }
+}
+@media (max-width: 650px) {
+  .scene-mode .office-header .office-scene-tools > button,
+  .scene-mode .office-header .office-scene-tools > .tools-popover-wrap > button { padding: 7px; }
+  .scene-bottom-tools button { padding-inline: 2px; min-width: 0; white-space: normal; }
+  .scene-bottom-tools button b {
+    margin: 0;
+    top: 2px;
+    right: 2px;
+    min-width: 12px;
+    padding: 0 2px;
+  }
+}
+
+.office-playground-controls {
+  position: absolute;
+  z-index: 13;
+  inset-inline-start: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  pointer-events: none;
+}
+.office-playground-controls button,
+.office-playground-controls > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  border: 1px solid #e3dccb;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #fffdf3f2;
+  color: #3c5445;
+  box-shadow: 0 2px 10px #23322622;
+  white-space: nowrap;
+}
+.office-playground-controls button { pointer-events: auto; }
+.office-playground-controls button:hover:not(:disabled) { background: #e7eddc; }
+.office-playground-controls button:disabled { opacity: 0.72; }
+.office-playground-controls > span { background: #354d3fec; color: #fffaf0; border-color: #354d3f; }
+@media (max-width: 1500px) {
+  .scene-mode .office-playground-controls { bottom: 78px; }
+}
+@media (max-width: 640px) {
+  .office-playground-controls { inset-inline-start: 8px; max-width: calc(100% - 16px); }
+  .office-playground-controls button, .office-playground-controls > span { padding-inline: 7px; }
+}

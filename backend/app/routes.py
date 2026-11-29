@@ -52,6 +52,8 @@ from .security import (
     audit,
     current_teacher,
     dingtalk_user,
+    dingtalk_identity,
+    dingtalk_class_mapping,
     issue_session,
     redact,
     require_class,
@@ -344,11 +346,27 @@ def demo_login(response: Response, request: Request, db: Session = Depends(get_d
 
 @router.post("/auth/dingtalk")
 def login(body: LoginInput, response: Response, db: Session = Depends(get_db)):
-    user_id = dingtalk_user(body.code)
+    mapping = dingtalk_class_mapping()
+    if mapping:
+        user_id, departments = dingtalk_identity(body.code, with_departments=True)
+    else:
+        user_id, departments = dingtalk_user(body.code), []
     teacher = db.query(Teacher).filter_by(ding_user_id=user_id, active=True).first()
-    if not teacher or not teacher.class_ids:
+    if not teacher:
+        raise HTTPException(403, "钉钉身份已验证，当前账号尚未开通工作台")
+    scope = None
+    if mapping:
+        permitted = set(teacher.class_ids or mapping.values())
+        scope = list(dict.fromkeys(
+            mapping[department] for department in departments
+            if department in mapping and mapping[department] in permitted
+            and db.get(Classroom, mapping[department])
+        ))
+        if not scope:
+            raise HTTPException(403, "钉钉部门没有匹配到可访问的班级，请管理员核对映射")
+    elif not teacher.class_ids:
         raise HTTPException(403, "钉钉身份已验证，请管理员分配班级后使用")
-    csrf = issue_session(db, teacher, response)
+    csrf = issue_session(db, teacher, response, class_scope=scope)
     audit(db, teacher, "login", teacher.id)
     db.commit()
     return {"csrf_token": csrf}
@@ -1353,7 +1371,14 @@ def withdraw(
     from .identity import clear_template
     clear_template(db,child.id)
     rows = db.query(Observation).filter_by(child_id=child.id).all()
-    from .table_sync import withdraw_observation
+    from .agent_models import DiscussionSession, DiscussionTurn
+    from .table_sync import enqueue as enqueue_sync, enqueue_discussion, withdraw_observation
+    enqueue_sync(db, "child", child, withdrawn=True)
+    for discussion in db.query(DiscussionSession).filter_by(
+        class_id=child.class_id, anchor_kind="child", anchor_id=child.id,
+    ):
+        turns = db.query(DiscussionTurn).filter_by(session_id=discussion.id).all()
+        enqueue_discussion(db, discussion, turns, withdrawn=True)
     for row in rows:
         withdraw_observation(db,row)
         row.deleted_at = now()

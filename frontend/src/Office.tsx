@@ -37,22 +37,26 @@ import {
   RotateCcw,
   Send,
   Settings2,
-  SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
   Sunrise,
+  Tv,
   Users,
+  Volume2,
   X,
 } from "lucide-react";
 import type { ResearchSource } from "./ClassResearch";
 import { api, Child, Observation, patch, post } from "./api";
-import { CompassMark, Dialog } from "./visuals";
+import { Dialog, OxygenBrandLockup } from "./visuals";
 import { LearningMethodsDetails, TeacherGuidanceDetails } from "./LearningStory";
 import "./office.css";
 import { SpaceDataDialog, SpaceShortcuts } from "./OfficeSpaceData";
 import {
   defaultLightingMood,
+  officePartnerFor,
+  officePartners,
+  type OfficeSkillId,
   workstationLabels,
   type DeskData,
   type FeltPin,
@@ -63,10 +67,15 @@ import {
   type SceneSnapshot,
   type SpaceObject,
   type SpacePlace,
+  type TvChannel,
 } from "./officeData";
 import { FeltBoardDrawer, loadFeltBoard } from "./FeltBoardDrawer";
+import { ClassroomTvDrawer } from "./ClassroomTvDrawer";
 import { RoundtableDrawer } from "./RoundtableDrawer";
 import { ParentCoachModal } from "./ParentCoachModal";
+import { SpatialInsightsDrawer } from "./SpatialInsightsDrawer";
+import { ParentTourOverlay } from "./ParentTourOverlay";
+import type { CameraFocusTarget } from "./OfficeScene3D";
 import type { GhostPinDraft } from "./officeWorld3d";
 import { SpatialCommandBar } from "./SpatialCommandBar";
 import {
@@ -75,6 +84,8 @@ import {
   loadZoneLayout,
   resetZoneLayout,
   saveZoneLayout,
+  normalizeZoneRotation,
+  type ClassroomZoneId,
   type SpatialCommandResult,
   type SpatialLens,
   type ZoneLayoutItem,
@@ -150,7 +161,8 @@ type Props = {
   children: Child[];
   observations: Observation[];
   teacher: string;
-  studioVersion?: number;
+  initialFocus?: { target: "felt" | "archive" | "entry" | "diorama"; nonce: number } | null;
+  agentHubOpen?: boolean;
   extraHandoffs?: Handoff[];
   dark?: boolean;
   onToggleTheme?: () => void;
@@ -190,18 +202,6 @@ const statusLabels: Record<string, string> = {
   manual: "待补充素材",
 };
 
-const roleNames: Record<string, string> = {
-  guidance: "识主任＋励主任",
-  media: "媒师傅",
-  notice: "实师傅",
-  recognize: "识主任",
-  respond: "励主任",
-  assemble: "合师傅",
-  daily: "日志老师",
-  research: "教研老师",
-  coordinator: "罗盘管家",
-};
-
 const lightingMeta: Record<LightingMood, { label: string; tip: string; icon: typeof Sun }> = {
   morning: { label: "晨光", tip: "清透晨光 · 点击切换午后暖阳", icon: Sunrise },
   afternoon: { label: "午后", tip: "午后暖阳 · 点击切换傍晚壁灯", icon: Sun },
@@ -216,47 +216,14 @@ function localDay() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
 }
 
-function buddySpeech(role: OfficeRole, pending: number, working: number, feltCount: number): string {
-  if (role.status === "working") {
-    return `正在埋头帮您处理：${role.phase || "手头这份素材"}，搞定立刻送到方桌审核台。`;
-  }
-  switch (role.id) {
-    case "coordinator":
-      if (pending > 0) {
-        return `老师，方桌上还有 ${pending} 份待您把把关，核对完今天就清爽落胃啦。`;
-      }
-      if (working > 0) {
-        return `有 ${working} 位伙伴正在忙活，您先喝口水，结果出来我第一时间亮灯喊您。`;
-      }
-      return feltCount > 0
-        ? `小伢儿们的记录都整整齐齐归好档咯，右侧毛毡墙已经贴了 ${feltCount} 张贴片。`
-        : "今天教室里清清爽爽的，随手拖张照片进来，或者去右边毛毡墙贴张本月主题吧。";
-    case "media":
-      return "照片、短视频、口述语音直接拖进教室就行，我先把素材理得明明白白。";
-    case "notice":
-      return "我只记小伢儿真实发生了什么，不贴标签、不乱猜，留住最鲜活的细节。";
-    case "recognize":
-      return "对照六大成长罗盘线索，帮您看见藏在玩耍和试错里的真学习。";
-    case "respond":
-      return "结合保教指南和回应性照护，给您几条明天就能用上的支持小建议。";
-    case "assemble":
-      return "证据编号、学习故事排版我来配齐，最后那道专业判断交给您。";
-    case "daily":
-      return "今天小伢儿吃得香不香、睡得安稳不？随口说说，我帮您整理成家园日志草稿。";
-    case "research":
-      return "把近期的班级观察串成线，给您出一份顺手的环境创设与教研参考。";
-    default:
-      return role.phase || "随时待命，把重复整理交给我，把时间留给孩子。";
-  }
-}
-
 export function OfficeWorkbench({
   classId,
   className,
   children,
   observations,
   teacher,
-  studioVersion = 0,
+  initialFocus = null,
+  agentHubOpen = false,
   extraHandoffs = [],
   dark = false,
   onToggleTheme,
@@ -287,10 +254,16 @@ export function OfficeWorkbench({
     if (saved === "morning" || saved === "afternoon" || saved === "evening") return saved;
     return dark ? "evening" : defaultLightingMood();
   });
-  const [dock, setDock] = useState<"tasks" | "compose" | "felt" | "roundtable" | null>(null);
+  const [dock, setDock] = useState<"tasks" | "compose" | "felt" | "roundtable" | "tv" | null>(null);
+  const [tvChannel, setTvChannel] = useState<TvChannel>("radar");
+  const [tvAutoCycle, setTvAutoCycle] = useState(true);
+  const [tvMomentIndex, setTvMomentIndex] = useState(0);
   const [roundtableParticipants, setRoundtableParticipants] = useState<string[]>([]);
   const [roundtableSpeaker, setRoundtableSpeaker] = useState<string | null>(null);
   const [parentCoachOpen, setParentCoachOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsTab, setInsightsTab] = useState<"heatmap" | "social">("heatmap");
+  const [parentTourOpen, setParentTourOpen] = useState(false);
   const [activeFeltWall, setActiveFeltWall] = useState<"right" | "left">("right");
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [placingPin, setPlacingPin] = useState<GhostPinDraft | null>(null);
@@ -311,14 +284,24 @@ export function OfficeWorkbench({
   const [cutoffMonth, setCutoffMonth] = useState<string | null>(null);
   const [playingTimeline, setPlayingTimeline] = useState(false);
   const [layoutEditMode, setLayoutEditMode] = useState(false);
+  const [layoutTool, setLayoutTool] = useState<"move" | "rotate">("move");
+  const [layoutZoneId, setLayoutZoneId] = useState<ClassroomZoneId>("review");
   const [zones, setZones] = useState<ZoneLayoutItem[]>(() => loadZoneLayout(classId));
-  const [focusTarget, setFocusTarget] = useState<
-    "felt" | "left-felt" | "archive" | "entry" | "diorama" | "roundtable" | null
-  >(null);
+  const layoutZone = zones.find((zone) => zone.id === layoutZoneId);
+  const [focusTarget, setFocusTarget] = useState<CameraFocusTarget | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
-  const [sceneView, setSceneView] = useState<"diorama" | "first" | "overview" | "roam">(
-    () => (reduced ? "first" : "diorama"),
-  );
+  const handledExternalFocus = useRef(0);
+  useEffect(() => {
+    if (!initialFocus || initialFocus.nonce === handledExternalFocus.current) return;
+    handledExternalFocus.current = initialFocus.nonce;
+    setFocusTarget(initialFocus.target);
+    setFocusNonce((n) => n + 1);
+    if (initialFocus.target === "felt") {
+      setActiveFeltWall("right");
+      setDock("felt");
+    }
+  }, [initialFocus]);
+  const [sceneView, setSceneView] = useState<"diorama" | "first" | "overview" | "roam">("diorama");
 
   const [fullscreenMode, setFullscreenMode] = useState<"native" | "window" | null>(null);
   const previousLayout = useRef<boolean | null>(null);
@@ -336,13 +319,13 @@ export function OfficeWorkbench({
   const [feltTheme, setFeltTheme] = useState("");
   const [feltLocalOnly, setFeltLocalOnly] = useState(false);
 
-  // Sync class agents (custom 3D agents, renamed/hidden built-ins, collaboration links)
+  // Existing custom roles are available only when choosing roundtable perspectives.
   useEffect(() => {
     let active = true;
     const targetClass = classId;
     loadClassAgents(targetClass)
       .then((res) => {
-        if (active) setStudioAgents({ classId: targetClass, agents: res.agents });
+        if (active) setStudioAgents({ classId: targetClass, agents: res.localOnly ? [] : res.agents });
       })
       .catch(() => {
         if (active) setStudioAgents(null);
@@ -350,7 +333,7 @@ export function OfficeWorkbench({
     return () => {
       active = false;
     };
-  }, [classId, studioVersion]);
+  }, [classId]);
 
   // Sync lighting nicely when user switches Dark <-> Light theme
   const prevDark = useRef(dark);
@@ -489,7 +472,7 @@ export function OfficeWorkbench({
   }, [toolsOpen]);
 
   const [lastRefresh, setLastRefresh] = useState<number | null>(null);
-  const [station, setStation] = useState<string | null>(null);
+  const [tableActionOpen, setTableActionOpen] = useState(false);
   const [tab, setTab] = useState<"tasks" | "review" | "activity">("tasks");
   const [instruction, setInstruction] = useState("");
   const [capability, setCapability] = useState<ModelCapability>("observation");
@@ -541,6 +524,7 @@ export function OfficeWorkbench({
   const createdBatch = useRef<string | null>(null);
   const uploaded = useRef(new Set<string>());
   const snapshotRequest = useRef(0);
+  const nextPollAt = useRef(0);
   const fetching = useRef(new Set<string>());
 
   async function refresh() {
@@ -555,6 +539,8 @@ export function OfficeWorkbench({
       });
       if (number === snapshotRequest.current) {
         setState(next);
+        const processing = next.roles.some((role) => role.status === "working" || role.status === "queued");
+        nextPollAt.current = processing ? 0 : Date.now() + 8000;
         setError("");
         setLastRefresh(Date.now());
       }
@@ -575,8 +561,11 @@ export function OfficeWorkbench({
     const visible = () => {
       if (!document.hidden) void refresh();
     };
+    const poll = () => {
+      if (Date.now() >= nextPollAt.current) visible();
+    };
     const offline = () => setError("网络连接已中断");
-    const timer = setInterval(visible, 2200);
+    const timer = setInterval(poll, 2200);
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", visible);
     window.addEventListener("offline", offline);
@@ -663,9 +652,19 @@ export function OfficeWorkbench({
     localStorage.setItem("jianya-lighting", next);
   }
 
-  function triggerCameraFocus(target: "felt" | "left-felt" | "archive" | "entry" | "diorama" | "roundtable") {
+  function triggerCameraFocus(target: CameraFocusTarget) {
     setFocusTarget(target);
     setFocusNonce((n) => n + 1);
+  }
+
+  function openAgentHub(tab: "chat" | "skills" | "logs", skillId?: OfficeSkillId, prompt?: string) {
+    setToolsOpen(false);
+    setLensMenuOpen(false);
+    setParentTourOpen(false);
+    setInsightsOpen(false);
+    setTableActionOpen(false);
+    setDock(null);
+    onOpenTool({ kind: "hub", tab, skillId, prompt });
   }
 
   function openRoundtable() {
@@ -673,7 +672,7 @@ export function OfficeWorkbench({
     setLensMenuOpen(false);
     setPlacingPin(null);
     setSpace(null);
-    setStation(null);
+    setTableActionOpen(false);
     setDock("roundtable");
     triggerCameraFocus("roundtable");
   }
@@ -737,11 +736,11 @@ export function OfficeWorkbench({
 
   function selectRole(id: string) {
     if (id === "review") {
-      if (state?.pending) openTasks("review");
-      else openRoundtable();
+      setTableActionOpen(true);
       return;
     }
-    setStation(id);
+    const partner = officePartnerFor(id);
+    if (partner) openAgentHub("chat", partner.skillId);
   }
 
   function selectSpace(object: SpaceObject) {
@@ -770,11 +769,24 @@ export function OfficeWorkbench({
       case "child-archive":
         onChildArchive(object.id);
         break;
+      case "teacher-archive":
+        if (object.id === "felt") {
+          openFeltDrawer(undefined, "right");
+        } else if (object.id === "growth") {
+          setDock(null);
+          onOpenGrowth();
+        } else {
+          setDock(null);
+          onNavigate(object.id);
+        }
+        break;
       case "sector":
         onCompass(object.id);
         break;
       case "activity":
-        openTasks("activity");
+        setDock("tv");
+        setSelectedPinId(null);
+        triggerCameraFocus("tv");
         break;
       case "step":
         if (object.id === "archives") {
@@ -797,13 +809,13 @@ export function OfficeWorkbench({
     }
     const merged = [...files, ...dropped];
     if (merged.length > 10 || merged.some((f) => f.size > 100 * 1024 * 1024)) {
-      notice("每批最多 10 份素材，单份须在 100MB 以内", true);
+      notice("每批最多 10 份素材，单份须在 一百兆以内", true);
       return;
     }
     changeCapability("observation");
     setFiles(merged);
     setDock("compose");
-    notice(`已接住 ${dropped.length} 份观察素材，写两句就能交给见芽伙伴啦`);
+    notice(`已接住 ${dropped.length} 份观察素材，写两句就能交给氧气伙伴啦`);
     requestAnimationFrame(() => textInput.current?.focus());
   }
 
@@ -850,12 +862,6 @@ export function OfficeWorkbench({
       localStorage.setItem("miya-office-layout", v ? "overview" : "scene");
       return !v;
     });
-  }
-
-  function compose(kind: ModelCapability) {
-    changeCapability(kind);
-    setDock("compose");
-    requestAnimationFrame(() => textInput.current?.focus());
   }
 
   function toggleCompose() {
@@ -1092,7 +1098,7 @@ export function OfficeWorkbench({
       await post("/office/feature-requests", { class_id: classId, text: feedbackText });
       setFeedback(false);
       setFeedbackText("");
-      notice("已记录你的需求，见芽 OPC 会继续长大");
+      notice("已记录你的需求，氧气教室 会继续长大");
     } catch (e) {
       notice((e as Error).message, true);
     }
@@ -1142,73 +1148,49 @@ export function OfficeWorkbench({
     disabled: busy,
   });
 
-  const sceneRoles: OfficeRole[] = useMemo(() => {
-    const base = state?.roles || [];
-    const activeStudio = studioAgents?.classId === classId ? studioAgents.agents : null;
-    if (!activeStudio) return base;
-    const byId = new Map(activeStudio.map((agent) => [agent.id, agent]));
-    const merged: OfficeRole[] = [];
-    const seen = new Set<string>();
-    for (const role of base) {
-      const studio = byId.get(role.id);
-      if (studio && !studio.enabled) {
-        seen.add(role.id);
-        continue;
-      }
-      seen.add(role.id);
-      merged.push(
-        studio
-          ? {
-              ...role,
-              name: studio.name || role.name,
-              title: studio.title || role.title,
-              configured_model: studio.model_id || role.configured_model,
-              is_builtin: studio.is_builtin,
-              enabled: studio.enabled,
-              handoff_to: studio.handoff_to,
-              avatar_color: studio.avatar_color,
-              avatar_style: studio.avatar_style,
-              seat_x: studio.seat_x,
-              seat_z: studio.seat_z,
-            }
-          : role,
-      );
-    }
-    for (const studio of activeStudio) {
-      if (!studio.enabled || seen.has(studio.id)) continue;
-      seen.add(studio.id);
-      merged.push({
-        id: studio.id,
-        name: studio.name,
-        title: studio.title,
-        workstation: studio.id,
-        engine: studio.engine || "custom",
-        status: "idle",
-        phase: studio.handoff_to.length
-          ? `协作下游：${studio.handoff_to.length} 位伙伴`
-          : "自定义教室伙伴 · 随时待命",
-        model: "",
-        configured_model: studio.model_id || "",
-        active_count: 0,
-        business_id: "",
-        is_builtin: studio.is_builtin,
-        enabled: true,
-        handoff_to: studio.handoff_to,
-        avatar_color: studio.avatar_color,
-        avatar_style: studio.avatar_style,
-        seat_x: studio.seat_x,
-        seat_z: studio.seat_z,
-      });
-    }
-    return merged;
-  }, [state?.roles, studioAgents, classId]);
-
+  const sceneRoles = useMemo<OfficeRole[]>(() => {
+    const roles = state?.roles ?? [];
+    return officePartners.map((partner) => {
+      const stages = roles.filter((role) => officePartnerFor(role.id) === partner);
+      const active = ["working", "queued", "error", "idle"]
+        .map((status) => stages.find((role) => role.status === status))
+        .find(Boolean);
+      const seat = stages.find((role) => role.id === partner.roleId);
+      return {
+        ...seat,
+        id: partner.roleId,
+        name: partner.name,
+        title: "",
+        workstation: partner.roleId,
+        status: active?.status ?? "idle",
+        phase: active?.phase ?? "",
+        model: active?.model ?? "",
+        business_id: active?.business_id ?? "",
+        engine: active?.engine ?? "program",
+        active_count: stages.reduce((count, role) => count + role.active_count, 0),
+      };
+    });
+  }, [state?.roles]);
+  const classPerspectives = useMemo(() =>
+    (studioAgents?.classId === classId ? studioAgents.agents : []).filter((agent) => !agent.is_builtin),
+  [studioAgents, classId]);
+  const roundtableRoles = useMemo<OfficeRole[]>(() => [
+    ...sceneRoles,
+    ...classPerspectives.filter((agent) => agent.enabled).map((agent) => ({
+      ...agent,
+      workstation: agent.id,
+      status: "idle",
+      phase: "",
+      model: agent.model_id,
+      active_count: 0,
+      business_id: "",
+    })),
+  ], [sceneRoles, classPerspectives]);
   const roleLabel = (id: string) =>
-    sceneRoles.find((r) => r.id === id)?.name || workstationLabels[id] || roleNames[id] || id;
+    officePartnerFor(id)?.name ||
+    roundtableRoles.find((role) => role.id === id)?.name ||
+    workstationLabels[id] || "后台处理";
 
-  const stationRole = sceneRoles.find((role) => role.id === station);
-  const stationBatch = state?.batches.find((batch) => batch.id === stationRole?.business_id);
-  const stationTask = state?.tasks.find((task) => task.id === stationRole?.business_id);
   const connected = !!state?.worker.online && !error;
   const working = new Set(
     sceneRoles.filter((r) => r.status === "working").map((r) => r.workstation || r.id),
@@ -1217,11 +1199,16 @@ export function OfficeWorkbench({
     () => [...extraHandoffs, ...(state?.handoffs || [])],
     [extraHandoffs, state?.handoffs],
   );
+  const sceneHandoffs = useMemo(() => allHandoffs.flatMap((handoff) => {
+    const source = officePartnerFor(handoff.source)?.roleId;
+    const target = officePartnerFor(handoff.target)?.roleId ?? (handoff.target === "review" ? "review" : undefined);
+    return source && target && source !== target ? [{ ...handoff, source, target }] : [];
+  }), [allHandoffs]);
   const latestHandoff =
     connected || extraHandoffs.length > 0
       ? allHandoffs.find((h) => Date.now() - Date.parse(h.at) < 12000)
       : undefined;
-  const desks: Record<string, DeskData> = Object.fromEntries(
+  const desks = useMemo<Record<string, DeskData>>(() => Object.fromEntries(
     sceneRoles.map((role) => {
       const batch = state?.batches.find((entry) => entry.id === role.business_id);
       const isRunning = connected && role.status === "working" && batch?.job_status === "running";
@@ -1235,18 +1222,20 @@ export function OfficeWorkbench({
         },
       ];
     }),
-  );
+  ), [sceneRoles, state?.batches, connected]);
   const activeDesk = sceneRoles.find((role) => role.status === "working");
-  const validObservationIds = new Set(observations.map((o) => o.id));
-  const consentedChildIds = new Set(
-    children.filter((c) => c.consent && !c.withdrawn).map((c) => c.id),
-  );
-  const visibleFeltPins = feltPins.filter((pin) => {
-    if (pin.link_kind !== "observation" || !pin.link_id) return true;
-    if (!observations.length) return true;
-    const obs = observations.find((o) => o.id === pin.link_id);
-    return !!obs && validObservationIds.has(obs.id) && (!children.length || consentedChildIds.has(obs.child_id));
-  });
+  const visibleFeltPins = useMemo(() => {
+    const observationsById = new Map(observations.map((item) => [item.id, item]));
+    const consentedChildIds = new Set(
+      children.filter((c) => c.consent && !c.withdrawn).map((c) => c.id),
+    );
+    return feltPins.filter((pin) => {
+      if (pin.link_kind !== "observation" || !pin.link_id) return true;
+      if (!observations.length) return true;
+      const obs = observationsById.get(pin.link_id);
+      return !!obs && (!children.length || consentedChildIds.has(obs.child_id));
+    });
+  }, [feltPins, observations, children]);
   const analytics = useMemo(
     () => computeSpatialAnalytics(children, observations, timelineOpen ? cutoffMonth : null),
     [children, observations, timelineOpen, cutoffMonth],
@@ -1271,8 +1260,17 @@ export function OfficeWorkbench({
   function selectLens(next: SpatialLens) {
     setLens(next);
     setLensMenuOpen(false);
-    if (next === "attention") triggerCameraFocus("archive");
-    else if (next === "heatmap" || next === "social") triggerCameraFocus("diorama");
+    if (next === "attention") {
+      setInsightsOpen(false);
+      triggerCameraFocus("archive");
+    } else if (next === "heatmap" || next === "social") {
+      setParentTourOpen(false);
+      setInsightsTab(next);
+      setInsightsOpen(true);
+      triggerCameraFocus("diorama");
+    } else {
+      setInsightsOpen(false);
+    }
   }
 
   function toggleTimeline() {
@@ -1299,6 +1297,10 @@ export function OfficeWorkbench({
     setPlacingPin(null);
     setTimelineOpen(false);
     setPlayingTimeline(false);
+    setParentTourOpen(false);
+    setInsightsOpen(false);
+    setLayoutTool("move");
+    setLayoutZoneId("review");
     setLayoutEditMode(true);
     triggerCameraFocus("diorama");
   }
@@ -1306,6 +1308,13 @@ export function OfficeWorkbench({
   function handleZonesChange(nextZones: ZoneLayoutItem[]) {
     setZones(nextZones);
     saveZoneLayout(classId, nextZones);
+  }
+
+  function rotateLayoutZone(angle: number) {
+    if (!layoutZone) return;
+    const rotation = normalizeZoneRotation(angle);
+    if (rotation === layoutZone.rotation) return;
+    handleZonesChange(zones.map((zone) => zone.id === layoutZoneId ? { ...zone, rotation } : zone));
   }
 
   function executeSpatialCommand(res: SpatialCommandResult) {
@@ -1348,7 +1357,21 @@ export function OfficeWorkbench({
     };
   }, [rawSceneData, timelineOpen, cutoffMonth, analytics]);
 
-  const snapshot: SceneSnapshot = {
+  // Gentle 9s auto-rotation for the 3D wall smart TV when autoCycle is on
+  useEffect(() => {
+    if (!tvAutoCycle || reduced || !sceneMode) return;
+    const order: TvChannel[] = ["radar", "moments", "theater"];
+    const timer = window.setInterval(() => {
+      setTvChannel((prev) => {
+        const next = order[(order.indexOf(prev) + 1) % order.length];
+        if (next === "moments") setTvMomentIndex((n) => n + 1);
+        return next;
+      });
+    }, 9000);
+    return () => window.clearInterval(timer);
+  }, [tvAutoCycle, reduced, sceneMode]);
+
+  const snapshot = useMemo<SceneSnapshot>(() => ({
     data: effectiveSceneData,
     desks,
     working: connected ? working : null,
@@ -1370,7 +1393,10 @@ export function OfficeWorkbench({
     monthTheme: feltTheme,
     feltPins: visibleFeltPins,
     windowLabel: timelineOpen && cutoffMonth ? `截至 ${cutoffMonth}` : "近30天",
-  };
+    tvChannel,
+    tvMomentIndex,
+  }), [effectiveSceneData, desks, connected, working, error, state?.pending, activeDesk,
+    latestHandoff, roundtableRoles, feltTheme, visibleFeltPins, timelineOpen, cutoffMonth, tvChannel, tvMomentIndex]);
   const readyBatch = state?.batches.find((batch) => batch.review_count > 0);
   const readyTask = state?.tasks.find((task) => task.status === "review");
   const LightIcon = lightingMeta[lighting].icon;
@@ -1382,19 +1408,12 @@ export function OfficeWorkbench({
     >
       <header className="office-header">
         <div className="office-brand">
-          <CompassMark size={34} />
-          <div>
-            <strong>
-              见芽 <em>OPC</em>
-              <span className="office-class-pill">{displayClass}</span>
-            </strong>
-            <small>ONE PERSON CLASS · 一人教室</small>
-          </div>
+          <OxygenBrandLockup variant="topbar" classPill={displayClass} />
         </div>
 
         <div className="office-mode-switch" role="tablist" aria-label="空间切换">
           <button type="button" className="selected" role="tab" aria-selected="true">
-            <Leaf size={14} /> 实景教室
+            <Leaf size={14} /> 教室现场
           </button>
           <button
             type="button"
@@ -1418,16 +1437,17 @@ export function OfficeWorkbench({
                   setToolsOpen(false);
                   setLensMenuOpen((v) => !v);
                 }}
-                title="切换 3D 专业教学透镜"
+                title="切换教室观察视角"
+                aria-label={lens === "none" ? "观察视角" : LENS_META[lens].short}
               >
                 <Eye size={14} />
-                <span>{lens === "none" ? "透镜" : LENS_META[lens].short}</span>
+                <span>{lens === "none" ? "观察视角" : LENS_META[lens].short}</span>
                 <ChevronDown size={13} className="tools-chevron" />
               </button>
               {lensMenuOpen && (
-                <div className="tools-popover-menu lens-popover-menu" role="menu" aria-label="3D 专业教学透镜">
+                <div className="tools-popover-menu lens-popover-menu" role="menu" aria-label="教室观察视角">
                   <div className="tools-menu-section">
-                    <small>3D 教室专业透镜</small>
+                    <small>教室观察视角</small>
                     {(["none", "attention", "heatmap", "social"] as SpatialLens[]).map((id) => (
                       <button
                         key={id}
@@ -1453,8 +1473,44 @@ export function OfficeWorkbench({
           {sceneMode && (
             <button
               type="button"
+              className={`office-view-pill ${agentHubOpen ? "primary-soft" : ""}`}
+              onClick={() => openAgentHub("chat")}
+              title="四位伙伴的对话、岗位配置和调用记录"
+              aria-label="智能体中枢"
+            >
+              <Sparkles size={14} />
+              <span>智能体中枢</span>
+            </button>
+          )}
+
+          {sceneMode && (
+            <button
+              type="button"
+              className={`office-view-pill ${parentTourOpen ? "primary-soft" : ""}`}
+              onClick={() => {
+                setToolsOpen(false);
+                setLensMenuOpen(false);
+                setInsightsOpen(false);
+                setDock(null);
+                setParentTourOpen((v) => {
+                  if (!v) setLens("none");
+                  return !v;
+                });
+              }}
+              title="听班主任讲孩子在园的故事"
+              aria-label="家长伴游"
+            >
+              <Volume2 size={14} />
+              <span>家长伴游</span>
+            </button>
+          )}
+
+          {sceneMode && (
+            <button
+              type="button"
               className={sceneView === "diorama" ? "office-view-pill primary-soft" : "office-view-pill"}
               onClick={() => triggerCameraFocus(sceneView === "diorama" ? "entry" : "diorama")}
+              aria-label={sceneView === "diorama" ? "走进教室" : "微缩沙盘"}
               title={sceneView === "diorama" ? "飞入教室第一视角" : "切换微缩立体沙盘视角"}
             >
               {sceneView === "diorama" ? <House size={14} /> : <LayoutGrid size={14} />}
@@ -1479,6 +1535,7 @@ export function OfficeWorkbench({
               className={`tools-popover-trigger ${toolsOpen ? "open" : ""}`}
               aria-expanded={toolsOpen}
               aria-haspopup="menu"
+              aria-label="设置"
               title={
                 error
                   ? "工作台连接中断"
@@ -1494,17 +1551,34 @@ export function OfficeWorkbench({
               }}
             >
               <i className={`tools-status-dot ${connected ? "online" : ""}`} aria-hidden="true" />
-              <SlidersHorizontal size={14} />
-              <span>工具</span>
+              <Settings2 size={14} />
+              <span>设置</span>
               <ChevronDown size={13} className="tools-chevron" />
             </button>
 
             {toolsOpen && (
-              <div className="tools-popover-menu" role="menu" aria-label="教室与工作台工具">
-                {sceneMode && (
-                  <>
-                    <div className="tools-menu-section">
-                      <small>空间视角与演化</small>
+              <div className="tools-popover-menu" role="menu" aria-label="教室工具与工作台设置">
+                <div className="tools-menu-section">
+                  <small>教研与沟通助手</small>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={openRoundtable}
+                  >
+                    <MessageCircle size={15} /> 方桌多伙伴圆桌会
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      setParentCoachOpen(true);
+                    }}
+                  >
+                    <HeartHandshake size={15} /> 家长沟通私密陪练舱
+                  </button>
+                  {sceneMode && (
+                    <>
                       <button type="button" role="menuitem" onClick={toggleTimeline}>
                         <Clock size={15} />
                         {timelineOpen ? "关闭学期时空回放" : "学期时空回放"}
@@ -1524,58 +1598,28 @@ export function OfficeWorkbench({
                         <Move size={15} />
                         {layoutEditMode ? "退出区角摆位编辑" : "自定义区角摆位"}
                       </button>
-                    </div>
-                    <div className="tools-menu-divider" />
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
+
+                <div className="tools-menu-divider" />
+
+                <div className="tools-menu-section office-compact-workbench">
+                  <button type="button" role="menuitem" onClick={() => onNavigate("daily")}>
+                    <LayoutDashboard size={15} /> 教师工作台
+                  </button>
+                </div>
+
                 <div className="tools-menu-section">
-                  <small>专业工具</small>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={openRoundtable}
-                  >
-                    <MessageCircle size={15} /> 方桌多伙伴圆桌会
+                  <small>工作台配置（按需调整）</small>
+                  <button type="button" role="menuitem" onClick={() => openAgentHub("skills")}>
+                    <Users size={15} /> 岗位配置
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      setParentCoachOpen(true);
-                    }}
-                  >
-                    <HeartHandshake size={15} /> 家长沟通私密陪练舱
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      onOpenTool({ kind: "agents" });
-                    }}
-                  >
-                    <Users size={15} /> 伙伴与协作
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      onOpenTool({ kind: "models" });
-                    }}
-                  >
-                    <Cpu size={15} /> 模型与 API
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      onOpenTool({ kind: "prompts" });
-                    }}
-                  >
-                    <FileText size={15} /> 提示词
+                  <button type="button" role="menuitem" onClick={() => {
+                    setToolsOpen(false);
+                    onOpenTool({ kind: "models" });
+                  }}>
+                    <Cpu size={15} /> 模型接入
                   </button>
                   <button
                     type="button"
@@ -1689,7 +1733,7 @@ export function OfficeWorkbench({
           ))}
           <i />
           <button
-            title="我还希望见芽 OPC 能做什么"
+            title="我还希望氧气教室能做什么"
             aria-label="提出新功能需求"
             onClick={() => setFeedback(true)}
           >
@@ -1700,7 +1744,7 @@ export function OfficeWorkbench({
         <section className="office-center">
           <div className="office-greeting">
             <div>
-              <span className="office-eyebrow">见芽 OPC · ONE PERSON CLASS</span>
+              <span className="office-eyebrow">氧气教室</span>
               <h1>今天，让伙伴们搭把手。</h1>
               <p>把繁琐整理留给系统，把眼睛和温柔留给小伢儿。</p>
             </div>
@@ -1790,16 +1834,19 @@ export function OfficeWorkbench({
                 <OfficeScene3D
                   classId={classId}
                   roles={sceneRoles}
-                  handoffs={allHandoffs}
+                  handoffs={sceneHandoffs}
                   reduced={reduced}
                   connected={connected}
-                  blocked={!placingPin && !layoutEditMode && !!(dock || station || activeTask || feedback || space || toolsOpen || lensMenuOpen || commandOpen || parentCoachOpen)}
+                  blocked={!placingPin && !layoutEditMode && !!(dock || tableActionOpen || activeTask || feedback || space || toolsOpen || lensMenuOpen || commandOpen || parentCoachOpen || agentHubOpen)}
                   pending={state.pending}
                   lighting={lighting}
                   lens={lens}
                   analytics={analytics}
                   zones={zones}
                   layoutEditMode={layoutEditMode}
+                  layoutTool={layoutTool}
+                  selectedLayoutZone={layoutZoneId}
+                  onSelectLayoutZone={setLayoutZoneId}
                   onZonesChange={handleZonesChange}
                   onCancelLayoutEdit={() => setLayoutEditMode(false)}
                   focusTarget={focusTarget}
@@ -1828,7 +1875,7 @@ export function OfficeWorkbench({
 
             {!state && !error && (
               <div className="office-scene-loading">
-                <Loader2 className="spin" /> 正在打开见芽教室
+                <Loader2 className="spin" /> 正在打开氧气教室
               </div>
             )}
 
@@ -1884,6 +1931,16 @@ export function OfficeWorkbench({
                 onChange={(e) => setDay(e.target.value)}
                 disabled={busy}
               />
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setDock(null);
+                  onRecord();
+                }}
+              >
+                批量素材建档 →
+              </button>
             </div>
             {sourceTask && <p className="muted">正在交办一份关联任务，原任务仍可查阅。</p>}
             <textarea
@@ -1971,7 +2028,7 @@ export function OfficeWorkbench({
                   onChange={(e) => {
                     const all = [...files, ...Array.from(e.target.files || [])];
                     if (all.length > 10 || all.some((f) => f.size > 100 * 1024 * 1024)) {
-                      notice("每批最多10份素材，单份100MB以内", true);
+                      notice("每批最多10份素材，单份一百兆以内", true);
                     } else {
                       setFiles(all);
                     }
@@ -2005,7 +2062,7 @@ export function OfficeWorkbench({
             <span>
               {state?.sample
                 ? "独立体验空间 · 示例幼儿与实践统计分开保存"
-                : `${displayClass} · 见芽 OPC 按教师权限访问`}
+                : `${displayClass} · 氧气教室 按教师权限访问`}
             </span>
             <button onClick={() => setFeedback(true)}>
               我还希望它能做什么 <Plus size={12} />
@@ -2022,7 +2079,7 @@ export function OfficeWorkbench({
             <X size={17} />
           </button>
           <div className="task-panel-heading">
-            <span className="office-eyebrow">TODAY’S DESK</span>
+            <span className="office-eyebrow">班级任务</span>
             <h2>我们正在一起做</h2>
             <p>交办有去向，结果有依据。</p>
           </div>
@@ -2066,7 +2123,7 @@ export function OfficeWorkbench({
                       <span className={`event-dot ${e.status}`} />
                       <div>
                         <strong>
-                          {roleNames[e.role] || e.role}{" "}
+                          {roleLabel(e.role)}{" "}
                           <small>{statusLabels[e.status] || e.status}</small>
                         </strong>
                         <p>{e.phase}</p>
@@ -2193,6 +2250,14 @@ export function OfficeWorkbench({
             triggerCameraFocus(wall === "left" ? "left-felt" : "felt");
           }}
           monthTheme={feltTheme}
+          onThemeChange={(nextTheme) => {
+            setFeltTheme(nextTheme);
+            setSceneData((prev) =>
+              prev && prev.classId === classId
+                ? { ...prev, data: { ...prev.data, month_theme: nextTheme } }
+                : prev,
+            );
+          }}
           pins={visibleFeltPins}
           localOnly={feltLocalOnly}
           selectedPinId={selectedPinId}
@@ -2222,13 +2287,54 @@ export function OfficeWorkbench({
           notice={notice}
         />
 
+        {dock === "tv" && (
+          <ClassroomTvDrawer
+            className={displayClass}
+            feed={effectiveSceneData?.tv_feed || null}
+            channel={tvChannel}
+            autoCycle={tvAutoCycle}
+            momentIndex={tvMomentIndex}
+            onSelectChannel={(ch) => {
+              setTvChannel(ch);
+              setTvAutoCycle(false);
+            }}
+            onToggleAutoCycle={() => setTvAutoCycle((v) => !v)}
+            onMomentIndexChange={(next) => {
+              setTvMomentIndex(next);
+              setTvAutoCycle(false);
+            }}
+            onOpenCare={() => {
+              setDock(null);
+              onNavigate("care");
+            }}
+            onOpenDaily={() => {
+              setDock(null);
+              onNavigate("daily");
+            }}
+            onOpenGrowth={() => {
+              setDock(null);
+              onOpenGrowth();
+            }}
+            onOpenObservation={(id) => {
+              setDock(null);
+              onObservation(id);
+            }}
+            onOpenSystemActivity={() => openTasks("activity")}
+            onClose={() => setDock(null)}
+          />
+        )}
+
         {dock === "roundtable" && (
           <RoundtableDrawer
+            key={classId}
             classId={classId}
             canEdit={canEdit}
-            roles={sceneRoles}
-            observations={observations}
-            feltPins={visibleFeltPins}
+            roles={roundtableRoles}
+            customPerspectives={classPerspectives}
+            onPerspectiveChange={(agent) => setStudioAgents((current) => {
+              if (current && current.classId !== classId) return current;
+              return { classId, agents: [agent, ...(current?.agents ?? []).filter((role) => role.id !== agent.id)] };
+            })}
             monthTheme={feltTheme}
             onActiveChange={(parts, speaker) => {
               setRoundtableParticipants(parts);
@@ -2260,14 +2366,15 @@ export function OfficeWorkbench({
         )}
       </div>
 
-      {sceneMode && (
+      {sceneMode && !parentTourOpen && !insightsOpen && (
         <nav className="scene-bottom-tools" aria-label="教室快捷操作">
           <button
             className={dock === "compose" ? "active" : ""}
             aria-pressed={dock === "compose"}
             onClick={toggleCompose}
+            title="记一次观察、生活实录或班级教研，交给伙伴整理"
           >
-            <Plus size={16} /> 交办
+            <Plus size={16} /> 记观察
             {dock !== "compose" && (instruction.trim() || files.length > 0) && (
               <i className="draft-dot" aria-label="有未发送草稿" />
             )}
@@ -2276,7 +2383,7 @@ export function OfficeWorkbench({
             className={dock === "roundtable" ? "active" : ""}
             aria-pressed={dock === "roundtable"}
             onClick={toggleRoundtable}
-            title="在 3D 中央方桌召集多视角 AI 伙伴展开虚拟教研"
+            title="在中央方桌召集多视角伙伴展开虚拟教研"
           >
             <Users size={16} /> 圆桌会
           </button>
@@ -2289,14 +2396,34 @@ export function OfficeWorkbench({
             {visibleFeltPins.length > 0 && <b>{visibleFeltPins.length}</b>}
           </button>
           <button
+            className={dock === "tv" ? "active" : ""}
+            aria-pressed={dock === "tv"}
+            onClick={() => {
+              if (dock === "tv") {
+                setDock(null);
+              } else {
+                setSpace(null);
+                setSelectedPinId(null);
+                setDock("tv");
+                triggerCameraFocus("tv");
+              }
+            }}
+          >
+            <Tv size={16} /> 智慧大屏
+            {(effectiveSceneData?.tv_feed?.alert_count || 0) > 0 && (
+              <b>{effectiveSceneData?.tv_feed?.alert_count}</b>
+            )}
+          </button>
+          <button
             className={space === "archives" ? "active" : ""}
             onClick={() => {
               setDock(null);
               triggerCameraFocus("archive");
               setSpace("archives");
             }}
+            title="打开幼儿成长册与个人四季生长卷"
           >
-            <Archive size={16} /> 档案室
+            <Archive size={16} /> 成长册
             {snapshot.data?.children_archives?.length ? (
               <b>{snapshot.data.children_archives.length}</b>
             ) : null}
@@ -2306,16 +2433,13 @@ export function OfficeWorkbench({
             aria-pressed={dock === "tasks"}
             onClick={() => toggleTasks(state?.pending ? "review" : "tasks")}
           >
-            <ClipboardCheck size={16} /> {state?.pending ? "待审核" : "任务"}
+            <ClipboardCheck size={16} /> {state?.pending ? "待审核" : "整理进度"}
             {state?.pending ? <b>{state.pending}</b> : null}
-          </button>
-          <button onClick={onRecord}>
-            <BookOpen size={16} /> 记观察
           </button>
           <button
             type="button"
             className={`scene-ask-pill ${commandOpen ? "active" : ""}`}
-            title="自然语言操控 3D 教室（快捷键 ⌘K / Ctrl+K）"
+            title="用自然语言查找孩子、切换观察视角或跳转功能"
             onClick={() => {
               setToolsOpen(false);
               setLensMenuOpen(false);
@@ -2327,9 +2451,14 @@ export function OfficeWorkbench({
         </nav>
       )}
 
-      {/* Active Lens Pill (only shown when a pedagogical lens is turned on!) */}
-      {sceneMode && lens !== "none" && !placingPin && !layoutEditMode && (
-        <div className="spatial-lens-pill" role="status" aria-live="polite">
+      {/* Active Lens Pill (auto-shifts left when right SpatialInsightsDrawer is open so zero overlap!) */}
+      {sceneMode && lens !== "none" && !placingPin && !layoutEditMode && !parentTourOpen && (
+        <div
+          className="spatial-lens-pill"
+          role="status"
+          aria-live="polite"
+          style={insightsOpen ? { left: "calc(50% - 280px)" } : undefined}
+        >
           <Eye size={14} />
           <span>
             <strong>{LENS_META[lens].label}</strong>
@@ -2355,7 +2484,26 @@ export function OfficeWorkbench({
               看看档案室
             </button>
           )}
-          <button type="button" className="spatial-lens-close" onClick={() => setLens("none")}>
+          {(lens === "heatmap" || lens === "social") && (
+            <button
+              type="button"
+              className="spatial-lens-link"
+              onClick={() => {
+                setInsightsTab(lens);
+                setInsightsOpen(true);
+              }}
+            >
+              {lens === "heatmap" ? "7区角深度诊断" : "展开同伴图谱"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="spatial-lens-close"
+            onClick={() => {
+              setLens("none");
+              setInsightsOpen(false);
+            }}
+          >
             <X size={13} /> 关闭
           </button>
         </div>
@@ -2423,26 +2571,60 @@ export function OfficeWorkbench({
           <div className="layout-bar-head">
             <Move size={15} />
             <strong>自定义区角摆位</strong>
-            <span>直接拖动沙盘里的圆桌或方桌调整位置，也可修改区角名称</span>
+            <span>{layoutTool === "move" ? "拖动沙盘中的家具调整位置" : "拖动家具绕中心转向，也可输入角度"}</span>
           </div>
-          <div className="layout-bar-zones">
-            {zones.map((z) => (
-              <label key={z.id} className="layout-zone-chip">
+          {layoutZone && (
+            <div className="layout-bar-controls">
+              <label className="layout-zone-field">
+                <span>家具区角</span>
+                <select value={layoutZoneId} onChange={(e) => setLayoutZoneId(e.target.value as ClassroomZoneId)}>
+                  {zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.label || zone.short}</option>)}
+                </select>
+              </label>
+              <label className="layout-zone-field">
+                <span>区角名称</span>
                 <input
                   type="text"
                   maxLength={12}
-                  value={z.label}
-                  aria-label={`修改${z.label}名称`}
+                  value={layoutZone.label}
                   onChange={(e) => {
-                    const next = zones.map((item) =>
-                      item.id === z.id ? { ...item, label: e.target.value } : item,
-                    );
-                    handleZonesChange(next);
+                    handleZonesChange(zones.map((zone) => zone.id === layoutZoneId ? { ...zone, label: e.target.value } : zone));
                   }}
                 />
               </label>
-            ))}
-          </div>
+              <div className="layout-tool-toggle" role="group" aria-label="家具操作">
+                <button type="button" aria-pressed={layoutTool === "move"} onClick={() => setLayoutTool("move")}>
+                  <Move size={14} /> 移动
+                </button>
+                <button type="button" aria-pressed={layoutTool === "rotate"} onClick={() => setLayoutTool("rotate")}>
+                  <RotateCcw size={14} /> 旋转
+                </button>
+              </div>
+              <div className="layout-angle" role="group" aria-label="旋转角度">
+                <button type="button" aria-label="反向旋转十五度" onClick={() => rotateLayoutZone(layoutZone.rotation - 15)}>−15°</button>
+                <label>
+                  <input
+                    key={`${layoutZone.id}:${layoutZone.rotation}`}
+                    type="number"
+                    inputMode="numeric"
+                    step={1}
+                    defaultValue={layoutZone.rotation}
+                    aria-label="家具朝向角度"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                    onBlur={(e) => {
+                      const input = e.currentTarget;
+                      const value = input.valueAsNumber;
+                      input.value = String(Number.isFinite(value) ? normalizeZoneRotation(value) : layoutZone.rotation);
+                      if (Number.isFinite(value)) rotateLayoutZone(value);
+                    }}
+                  />
+                  <span aria-hidden="true">°</span>
+                </label>
+                <button type="button" aria-label="正向旋转十五度" onClick={() => rotateLayoutZone(layoutZone.rotation + 15)}>+15°</button>
+              </div>
+            </div>
+          )}
           <div className="layout-bar-actions">
             <button
               type="button"
@@ -2516,131 +2698,18 @@ export function OfficeWorkbench({
         onOpenObservation={onObservation}
       />
 
-      {stationRole && (
-        <Dialog title={stationRole.name} subtitle={stationRole.title} onClose={() => setStation(null)}>
-          <div className="dialog-body office-station-dialog">
-            <div className="buddy-speech-bubble">
-              <Sparkles size={15} />
-              <p>{buddySpeech(stationRole, state?.pending || 0, working, visibleFeltPins.length)}</p>
-            </div>
-            <div className="buddy-meta-row">
-              <span className="tag">
-                {!connected
-                  ? "后台暂未连接"
-                  : stationRole.status === "working"
-                    ? "正在处理"
-                    : stationRole.status === "queued"
-                      ? "排队中"
-                      : stationRole.status === "error"
-                        ? "待重试"
-                        : "随时待命"}
-              </span>
-              {stationRole.is_builtin === false && (
-                <span className="studio-pill-badge">自定义伙伴</span>
-              )}
-              {(stationRole.model || stationRole.configured_model) && (
-                <small>{stationRole.model || stationRole.configured_model}</small>
-              )}
-            </div>
-            {stationRole.handoff_to && stationRole.handoff_to.length > 0 && (
-              <p className="muted">
-                协作接力下游：{stationRole.handoff_to.map(roleLabel).join(" → ")}
-              </p>
-            )}
-            {desks[stationRole.id]?.progress !== undefined && (
-              <p className="muted">当前批次进度 {desks[stationRole.id].progress}%</p>
-            )}
-          </div>
+      {tableActionOpen && (
+        <Dialog title="教室方桌" onClose={() => setTableActionOpen(false)}>
           <div className="dialog-footer">
-            <button
-              className="button"
-              onClick={() => {
-                setStation(null);
-                onOpenTool({ kind: "prompts", role: stationRole.id });
-              }}
-            >
-              编辑提示词
+            <button className="button primary" onClick={() => {
+              setTableActionOpen(false);
+              openTasks("review");
+            }}>
+              <ClipboardCheck size={15} /> 查看待审核
             </button>
-            <button
-              className="button"
-              onClick={() => {
-                setStation(null);
-                onOpenTool({ kind: "agents", role: stationRole.id, tab: "manage" });
-              }}
-            >
-              伙伴设置
+            <button className="button" onClick={openRoundtable}>
+              <MessageCircle size={15} /> 发起圆桌教研
             </button>
-            <button
-              className={stationRole.is_builtin === false ? "button primary" : "button"}
-              onClick={() => {
-                setStation(null);
-                onOpenTool({ kind: "agents", role: stationRole.id, tab: "collaborate" });
-              }}
-            >
-              发起协作
-            </button>
-            {stationRole.id === "respond" && (
-              <button
-                className="button"
-                onClick={() => {
-                  setStation(null);
-                  onNavigate("care");
-                }}
-              >
-                回应性照护
-              </button>
-            )}
-            {stationRole.id === "daily" && (
-              <button
-                className="button"
-                onClick={() => {
-                  setStation(null);
-                  onNavigate("daily");
-                }}
-              >
-                今日班况
-              </button>
-            )}
-            {stationRole.id === "research" && (
-              <button
-                className="button"
-                onClick={() => {
-                  setStation(null);
-                  onNavigate("research");
-                }}
-              >
-                班级教研
-              </button>
-            )}
-            {(stationBatch || stationTask) && (
-              <button
-                className="button"
-                onClick={() => {
-                  setStation(null);
-                  if (stationBatch) onBatch(stationBatch.id);
-                  else if (stationTask) setActiveTask(stationTask.id);
-                }}
-              >
-                查看当前任务
-              </button>
-            )}
-            {canEdit && stationRole.is_builtin !== false && (
-              <button
-                className="button primary"
-                onClick={() => {
-                  setStation(null);
-                  compose(
-                    stationRole.id === "daily"
-                      ? "daily"
-                      : stationRole.id === "research"
-                        ? "research"
-                        : "observation",
-                  );
-                }}
-              >
-                交办任务
-              </button>
-            )}
           </div>
         </Dialog>
       )}
@@ -2902,10 +2971,37 @@ export function OfficeWorkbench({
         </Dialog>
       )}
 
+      <SpatialInsightsDrawer
+        open={insightsOpen}
+        initialTab={insightsTab}
+        analytics={analytics}
+        onClose={() => setInsightsOpen(false)}
+        onObservation={(id) => {
+          setInsightsOpen(false);
+          onObservation(id);
+        }}
+        onChildArchive={(cid) => {
+          setInsightsOpen(false);
+          onChildArchive(cid);
+        }}
+        onAskAgent={(sk, prompt) => openAgentHub("chat", sk, prompt)}
+      />
+
+      <ParentTourOverlay
+        open={parentTourOpen}
+        teacherName={teacher}
+        childrenList={children}
+        observations={observations}
+        onClose={() => setParentTourOpen(false)}
+        onFocusStop={(t) => triggerCameraFocus(t)}
+        onOpenPocketWorld={onPocketWorld}
+        onOpenObservation={onObservation}
+      />
+
       {feedback && (
         <Dialog
-          title="我还希望见芽 OPC 能做什么"
-          subtitle="把真实带班中的小麻烦记下来，一人教室会跟着你一起长大。"
+          title="我还希望氧气教室能做什么"
+          subtitle="把真实带班中的小麻烦记下来，氧气教室会跟着你一起长大。"
           onClose={() => setFeedback(false)}
         >
           <div className="dialog-body">
@@ -2914,7 +3010,7 @@ export function OfficeWorkbench({
               aria-label="新功能需求"
               value={feedbackText}
               onChange={(e) => setFeedbackText(e.target.value)}
-              placeholder="什么时候遇到什么问题，希望见芽伙伴怎样帮忙……"
+              placeholder="什么时候遇到什么问题，希望氧气伙伴怎样帮忙……"
             />
           </div>
           <div className="dialog-footer">

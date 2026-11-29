@@ -83,26 +83,52 @@ def run(identifier,token):
                 job.updated_at=now(); db.commit()
             media=db.query(BatchMedia).filter(BatchMedia.batch_id==batch.id, BatchMedia.status!='removed').order_by(BatchMedia.id).all()
             if job.kind in {'prepare','manual_prepare'}:
-                for index,m in enumerate(media):
-                    if m.status=='ready' and m.privacy_reviewed: continue
-                    save('本地转写、人物检测与画面去标识',int(index/max(1,len(media))*85)+5)
-                    if job.kind=='manual_prepare':
-                        from .media import prepare_asset
-                        frames,transcript=prepare_asset(m,max_frames=24,interval=3,transcribe=False)
-                        people=[]
-                    else:
-                        frames,transcript,people=batch_vision.prepare(m)
-                        from .identity import suggest_faces
-                        suggest_faces(db,batch,m,frames,people)
-                    try: current(db,job,token)
-                    except Superseded:
-                        from .media import delete_derivatives
-                        delete_derivatives(m.id,frames)
-                        raise
-                    m.frames=frames; m.transcript=transcript; m.people=people
-                    m.status='manual' if job.kind=='manual_prepare' else 'ready'
-                    m.privacy_reviewed=job.kind!='manual_prepare'; m.error=''; m.events={}
-                    save()
+                pending_media = [m for m in media if not (m.status=='ready' and m.privacy_reviewed)]
+                if len(pending_media) > 1 and job.kind == 'prepare':
+                    save(f'3路并发本地转写、人物检测与去标识（共 {len(pending_media)} 份素材）', 10)
+                    from concurrent.futures import ThreadPoolExecutor, as_completed
+                    from .identity import suggest_faces
+                    # Snapshot detached attributes for parallel CPU/vision prepare, commit on main DB session
+                    def _prep_one(m_obj):
+                        return m_obj.id, batch_vision.prepare(m_obj)
+                    by_id = {m.id: m for m in pending_media}
+                    done_cnt = 0
+                    with ThreadPoolExecutor(max_workers=min(3, len(pending_media)), thread_name_prefix='media-prep') as pool:
+                        futs = [pool.submit(_prep_one, m) for m in pending_media]
+                        for fut in as_completed(futs):
+                            mid, (frames, transcript, people) = fut.result()
+                            m = by_id[mid]
+                            suggest_faces(db, batch, m, frames, people)
+                            try:
+                                current(db, job, token)
+                            except Superseded:
+                                from .media import delete_derivatives
+                                delete_derivatives(m.id, frames)
+                                raise
+                            m.frames=frames; m.transcript=transcript; m.people=people
+                            m.status='ready'; m.privacy_reviewed=True; m.error=''; m.events={}
+                            done_cnt += 1
+                            save(f'本地转写与去标识 · 已完成 {done_cnt}/{len(pending_media)}', int(done_cnt/max(1,len(pending_media))*85)+5)
+                else:
+                    for index,m in enumerate(pending_media):
+                        save('本地转写、人物检测与画面去标识',int(index/max(1,len(pending_media))*85)+5)
+                        if job.kind=='manual_prepare':
+                            from .media import prepare_asset
+                            frames,transcript=prepare_asset(m,max_frames=24,interval=3,transcribe=False)
+                            people=[]
+                        else:
+                            frames,transcript,people=batch_vision.prepare(m)
+                            from .identity import suggest_faces
+                            suggest_faces(db,batch,m,frames,people)
+                        try: current(db,job,token)
+                        except Superseded:
+                            from .media import delete_derivatives
+                            delete_derivatives(m.id,frames)
+                            raise
+                        m.frames=frames; m.transcript=transcript; m.people=people
+                        m.status='manual' if job.kind=='manual_prepare' else 'ready'
+                        m.privacy_reviewed=job.kind!='manual_prepare'; m.error=''; m.events={}
+                        save()
                 batch.stage='manual' if any(m.status=='manual' for m in media) else 'mapping'
                 job.phase='请补充素材去标识结果' if batch.stage=='manual' else '请在画面上对应幼儿姓名'
             elif job.kind=='full_video':
@@ -146,10 +172,10 @@ def run(identifier,token):
                     if note_events.get('providers') and (note_events['events'] or any(m.events['events'] for m in media)):
                         milestone(db,batch,'media','共享事实已校验并保存')
                 item_ids=[item.id for item in items]
-                save('共享证据就绪，逐人整理学习故事',30)
+                save('共享证据就绪，4路并发整理学习故事',30)
                 extracting=False
                 from concurrent.futures import ThreadPoolExecutor
-                with ThreadPoolExecutor(max_workers=2,thread_name_prefix='child-story') as pool:
+                with ThreadPoolExecutor(max_workers=4,thread_name_prefix='child-story') as pool:
                     futures=[pool.submit(run_item,identifier,token,item_id,note_events,selection) for item_id in item_ids]
                     for future in futures: future.result()
                 db.expire_all()

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import re
 import secrets
 from datetime import timedelta, timezone
@@ -7,6 +8,7 @@ from datetime import timedelta, timezone
 import httpx
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from .config import settings
 from .db import get_db
@@ -27,7 +29,7 @@ def session_hash(token):
     ).hexdigest()
 
 
-def issue_session(db: Session, teacher: Teacher, response: Response):
+def issue_session(db: Session, teacher: Teacher, response: Response, *, class_scope=None):
     token = secrets.token_urlsafe(48)
     csrf = secrets.token_urlsafe(32)
     db.add(
@@ -35,6 +37,7 @@ def issue_session(db: Session, teacher: Teacher, response: Response):
             token_hash=session_hash(token),
             teacher_id=teacher.id,
             csrf_token=csrf,
+            class_scope=class_scope,
             expires_at=now() + timedelta(hours=10),
         )
     )
@@ -74,6 +77,9 @@ def current_teacher(request: Request, db: Session = Depends(get_db)):
                 403, "安全校验已过期，请刷新页面",
                 headers={"X-Compass-Session": "csrf"},
             )
+    if record.class_scope is not None:
+        allowed = set(teacher.class_ids or record.class_scope)
+        set_committed_value(teacher, 'class_ids', [key for key in record.class_scope if key in allowed])
     request.state.login_session = record
     return teacher
 
@@ -99,7 +105,24 @@ def redact(text: str, db: Session):
     return result
 
 
+def dingtalk_class_mapping():
+    try:
+        value = json.loads(settings().dingtalk_class_departments)
+        if not isinstance(value, dict) or any(
+            not dept.isdecimal() or not isinstance(class_id, str) or not class_id.strip()
+            for dept, class_id in value.items()
+        ):
+            raise ValueError
+        return value
+    except (ValueError, TypeError):
+        raise HTTPException(503, '钉钉部门与班级映射配置有误') from None
+
+
 def dingtalk_user(auth_code: str):
+    return dingtalk_identity(auth_code)[0]
+
+
+def dingtalk_identity(auth_code: str, *, with_departments: bool = False):
     config = settings()
     if not all(
         [config.dingtalk_corp_id, config.dingtalk_app_key, config.dingtalk_app_secret]
@@ -127,6 +150,24 @@ def dingtalk_user(auth_code: str):
             data = user_response.json()
             if data.get("errcode") != 0 or not data.get("result", {}).get("userid"):
                 raise ValueError("authorization code rejected")
-            return data["result"]["userid"]
+            account = data["result"]["userid"]
+            if not with_departments:
+                return account, []
+            directory = client.post(
+                "https://oapi.dingtalk.com/topapi/v2/user/get",
+                params={"access_token": token},
+                json={"userid": account, "language": "zh_CN"},
+            )
+            directory.raise_for_status()
+            detail = directory.json()
+            if detail.get("errcode") != 0 or not isinstance(detail.get("result"), dict):
+                raise HTTPException(503, "钉钉通讯录未返回部门，请核对应用的通讯录可见范围")
+            profile = detail["result"]
+            if profile.get("userid") and profile["userid"] != account:
+                raise ValueError("directory identity mismatch")
+            departments = profile.get("dept_id_list", profile.get("deptIdList", []))
+            if not isinstance(departments, list):
+                raise ValueError("department list malformed")
+            return account, [str(value) for value in departments if str(value).isdecimal()]
     except (httpx.HTTPError, ValueError, KeyError):
         raise HTTPException(502, "钉钉身份验证失败，请从工作台重新进入") from None

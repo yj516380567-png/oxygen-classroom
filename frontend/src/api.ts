@@ -110,7 +110,10 @@ type VideoSpeechCue = { id: string; start: number; end: number; text: string };
 export function readableObservation(text:string, child?:{child_id:string;child_name:string}) {
   let value=text;
   if(child)value=value.split(`C${child.child_id}`).join(child.child_name);
-  return value.replace(/\bC[a-zA-Z0-9][a-zA-Z0-9_-]{3,}/g,child?'同伴':'观察对象');
+  value=value.replace(/\bC[a-zA-Z0-9][a-zA-Z0-9_-]{3,}/g,child?'同伴':'观察对象');
+  value=value.replace(/\bP1\b/g,child?.child_name||'孩子');
+  value=value.replace(/\bP[2-9]\b/g,'同伴');
+  return value;
 }
 export type Mask = { x: number; y: number; width: number; height: number };
 export type Segment = {
@@ -287,19 +290,24 @@ function renewBrowserSession(mode: "demo" | "local") {
   return renewal;
 }
 
-export async function api<T>(
+async function apiResponse(
   path: string,
   options: RequestInit = {},
-): Promise<T> {
+): Promise<Response> {
   if (submissionView && options.method && !["GET", "HEAD"].includes(options.method) && !path.startsWith("/auth/"))
     throw new Error("当前为申报截图预览，请回到普通工作台修改和审核");
-  const send = (token: string) => {
+  const send = async (token: string) => {
     const headers = new Headers(options.headers);
     if (options.body && !(options.body instanceof FormData))
       headers.set("Content-Type", "application/json");
     if (options.method && options.method !== "GET")
       headers.set("X-CSRF-Token", token);
-    return fetch(`/api${path}`, { ...options, headers, credentials: "include" });
+    try {
+      return await fetch(`/api${path}`, { ...options, headers, credentials: "include" });
+    } catch (error) {
+      if (options.signal?.aborted || !(error instanceof TypeError)) throw error;
+      throw new Error("暂时连接不上工作台，请稍后重试");
+    }
   };
   const mode = path.startsWith("/auth/") || options.body instanceof ReadableStream
     ? undefined : browserLogin;
@@ -322,10 +330,22 @@ export async function api<T>(
     err.status = response.status;
     throw err;
   }
+  return response;
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await apiResponse(path, options);
   const data = await response.json();
   if (submissionView && path.split("?")[0] === "/children" && Array.isArray(data))
     for (const child of data) if (child.name) presentationNames.set(child.name, `幼儿${child.code}`);
   return presentationData(data);
+}
+
+export async function apiAudio(path: string, signal: AbortSignal): Promise<Blob> {
+  const response = await apiResponse(path, { signal });
+  if (!response.headers.get("Content-Type")?.startsWith("audio/wav"))
+    throw new Error("本段老师语音还未生成");
+  return response.blob();
 }
 
 export const post = <T>(path: string, body: unknown) =>

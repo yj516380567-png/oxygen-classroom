@@ -1,6 +1,6 @@
 import { useBulkRecords } from "./BulkRecords";
 import { useEffect, useRef, useState } from 'react';
-import { Check, FileUp, Loader2, Mic, Plus, Square, Users, X } from 'lucide-react';
+import { Check, FileUp, Loader2, Mic, Plus, ScanFace, Sparkles, Square, UserCheck, Users, X } from 'lucide-react';
 import { Analysis, api, Child, Observation, patch, post, Mask, Asset, submissionView } from './api';
 import { Dialog } from './visuals';
 import { FullVideoTimeline, isVideoFile, VideoTimeline } from "./FullVideoTimeline";
@@ -8,7 +8,8 @@ import { LearningStory, StoryEvidence } from './LearningStory';
 import { actualModel, hasVisualFiles, ModelSelection, observationModels, TaskModelFields, TaskModelReceipt } from './WorkspaceTools';
 import { tableSyncLabels } from './WorkspaceData';
 
-type Person={id:string;child_id:string|null;suggested_child_id?:string;manual:boolean;ambiguous:boolean;boxes:{frame:number;box:Mask}[]};
+type Person={id:string;child_id:string|null;suggested_child_id?:string;suggested_confidence?:number;manual:boolean;ambiguous:boolean;boxes:{frame:number;box:Mask}[]};
+type FaceIdentityStatus={configured:boolean;enabled:boolean;admin:boolean;entries:Record<string,{aliases:string[];enrolled:boolean}>};
 type Notice=(message:string,error?:boolean)=>void;
 type Media=Asset & {people:Person[];work_only:boolean;whole_video_subject?:boolean;full_video?:VideoTimeline|null};
 type EvidenceDiagnostic={reason:'ready'|'unmapped'|'short_video'|'no_events';tracks:number;usable_frames:number;
@@ -39,6 +40,10 @@ export function BatchObservation({classId,children,canEdit,initialId,onClose,onC
  const [selected,setSelected]=useState<string[]>([]);
  const [activeChild,setActiveChild]=useState<string>('');
  const [busy,setBusy]=useState(false); const [label,setLabel]=useState('');
+ const [faceStatus,setFaceStatus]=useState<FaceIdentityStatus|null>(null);
+ const [faceBusy,setFaceBusy]=useState(false);
+ const [enrollTargetId,setEnrollTargetId]=useState('');
+ const enrollInputRef=useRef<HTMLInputElement>(null);
  const [requestKey]=useState(()=>crypto.randomUUID());
  const uploadDone=useRef(new Set<string>());
  const input=useRef<HTMLInputElement>(null);
@@ -78,8 +83,72 @@ export function BatchObservation({classId,children,canEdit,initialId,onClose,onC
   setSelected(current=>ready.filter(id=>previous?.id!==value.id||!previouslyReady.has(id)||current.includes(id)));
  }
  async function open(id:string){setBusy(true);try{apply(await api<Batch>(`/observation-batches/${id}`));}catch(e){notice((e as Error).message,true);}finally{setBusy(false);}}
+ async function refreshFaces(){
+  try{
+   const st=await api<FaceIdentityStatus>(`/identities?class_id=${encodeURIComponent(classId)}`);
+   setFaceStatus(st);
+  }catch{
+   setFaceStatus(null);
+  }
+ }
+ async function bootstrapFaces(){
+  setFaceBusy(true);
+  try{
+   const res=await post<{ok:boolean;learned:string[];skipped:string[];total_enrolled:number}>('/identities/bootstrap-from-confirmed',{class_id:classId});
+   await refreshFaces();
+   if(res.learned.length){
+    notice(`已自动学习 ${res.learned.join('、')} 的清晰人脸（当前共 ${res.total_enrolled} 名已建档）`);
+    if(batch?.stage==='mapping') await autoMatchFaces();
+   }else{
+    notice(res.total_enrolled>0?`当前已有 ${res.total_enrolled} 名幼儿建档；如需新增，可在下方直接上传单人照片或点击「记住 ta 的脸」`:'历史已确认记录中暂未检测到新的清晰单人正脸，可在下方为幼儿上传 1 张清晰照片建档');
+   }
+  }catch(e){notice((e as Error).message,true);}
+  finally{setFaceBusy(false);}
+ }
+ async function enrollChildPhotos(childId:string,photoList:FileList|null){
+  if(!childId||!photoList?.length)return;
+  setFaceBusy(true);
+  try{
+   const form=new FormData();
+   form.append('consent_reference','班内监护人采集授权已生效');
+   Array.from(photoList).slice(0,5).forEach(f=>form.append('photos',f));
+   await api(`/identities/${encodeURIComponent(childId)}/enrollment`,{method:'POST',body:form});
+   await refreshFaces();
+   const nm=eligible.find(c=>c.id===childId)?.name||'该幼儿';
+   notice(`已完成「${nm}」的本地加密人脸建档，上传素材时将自动识别`);
+   if(batch?.stage==='mapping') await autoMatchFaces();
+  }catch(e){notice((e as Error).message,true);}
+  finally{setFaceBusy(false);}
+ }
+ async function autoMatchFaces(){
+  if(!batch)return;
+  setFaceBusy(true);
+  try{
+   const res=await post<{matched:number;enrolled_count:number;batch:Batch}>(`/observation-batches/${batch.id}/auto-match-faces`,{});
+   apply(res.batch);
+   if(res.matched>0){
+    notice(`人脸识别完成：已自动匹配 ${res.matched} 处人物画面，请快速核对`);
+   }else if(res.enrolled_count===0){
+    notice('当前班级还没有已建档的幼儿人脸，先点「从历史观察学习」或上传 1 张照片建档吧');
+   }else{
+    notice('当前画面暂未匹配到高置信度正脸（可能为背影或侧脸），可手动选择并点「记住 ta 的脸」补充角度');
+   }
+  }catch(e){notice((e as Error).message,true);}
+  finally{setFaceBusy(false);}
+ }
+ async function rememberFaceFromBatch(mediaId:string,personId:string,childId:string){
+  if(!batch||!childId)return;
+  setFaceBusy(true);
+  try{
+   const res=await post<{ok:boolean;child_name:string;samples:number}>(`/identities/${encodeURIComponent(childId)}/enroll-from-batch`,{batch_id:batch.id,media_id:mediaId,person_id:personId});
+   await refreshFaces();
+   notice(`已记住「${res.child_name}」的人脸特征（共 ${res.samples} 组本地加密样本），下次上传将自动认出`);
+  }catch(e){notice((e as Error).message,true);}
+  finally{setFaceBusy(false);}
+ }
  useEffect(()=>{
   if(initialId) void open(initialId);
+  void refreshFaces();
   api<Recent[]>(`/observation-batches?class_id=${classId}`).then(setRecent).catch(e=>notice(e.message,true));
   return()=>{recorder.current?.stop();stream.current?.getTracks().forEach(t=>t.stop());if(timer.current)clearInterval(timer.current);};
  },[classId,initialId]);
@@ -268,6 +337,39 @@ export function BatchObservation({classId,children,canEdit,initialId,onClose,onC
   </div>
   <div className="dialog-body batch-body">
   {batch?.source_observation_id&&<p className="story-version-note">这是根据原记录第{batch.source_version}版生成的关联草稿，原稿已保留。确认前可核对完整结果。</p>}
+  {(!batch||batch.stage==='draft'||batch.stage==='mapping')&&!canReview&&faceStatus?.configured&&canEdit&&(
+   <details className="face-library-bar">
+    <summary>
+     <span className="face-lib-title">
+      <ScanFace size={15}/>
+      <strong>本地幼儿人脸识别</strong>
+      <em className={faceStatus.enabled?'is-on':''}>
+       {faceStatus.enabled
+        ? `已启用 · 已建档 ${eligible.filter(c=>faceStatus.entries[c.id]?.enrolled).length}/${eligible.length} 名`
+        : '待启用'}
+      </em>
+     </span>
+     <small>100% 本机加密识别 · 照片不出本机 · 自动匹配视频/照片中的小朋友</small>
+    </summary>
+    <div className="face-lib-body">
+     <div className="face-lib-actions">
+      <button type="button" className="button" disabled={faceBusy||busy} onClick={bootstrapFaces}>
+       {faceBusy?<Loader2 size={14} className="spin"/>:<Sparkles size={14}/>} 从已确认观察自动学习人脸
+      </button>
+      <div className="face-quick-enroll">
+       <select aria-label="选择要建档人脸的幼儿" value={enrollTargetId||eligible[0]?.id||''} onChange={e=>setEnrollTargetId(e.target.value)} disabled={faceBusy}>
+        {eligible.map(c=><option key={c.id} value={c.id}>{c.name}{faceStatus.entries[c.id]?.enrolled?'（已建档 ✓）':'（未建档）'}</option>)}
+       </select>
+       <input ref={enrollInputRef} type="file" multiple accept="image/jpeg,image/png,image/webp" hidden
+        onChange={e=>{void enrollChildPhotos(enrollTargetId||eligible[0]?.id||'',e.target.files);e.currentTarget.value='';}}/>
+       <button type="button" className="button primary" disabled={faceBusy||!eligible.length} onClick={()=>enrollInputRef.current?.click()}>
+        <UserCheck size={14}/> 上传 1–5 张照片建档
+       </button>
+      </div>
+     </div>
+    </div>
+   </details>
+  )}
   {(!batch||batch.stage==='draft')&&!canReview&&<>
    <input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,audio/*,video/webm" hidden onChange={e=>{addFiles(e.target.files);e.target.value='';}}/>
    <button className="upload-zone" onClick={()=>input.current?.click()} disabled={busy}><FileUp size={28}/><strong>添加照片、录音或短视频</strong><span>最多10份 · 音视频3分钟以内 · 单份100MB以内</span></button>
@@ -296,8 +398,22 @@ export function BatchObservation({classId,children,canEdit,initialId,onClose,onC
    <button className="button primary" disabled={busy} onClick={analyzeWhole}>分析完整视频</button>}
   {batch&&!active&&batch.stage==='manual'&&batch.media.filter(m=>m.status==='manual').map(m=><ManualRecovery key={m.id} media={m} busy={busy} originals={batch.original_media} onSave={(masks,text)=>recoverSave(m.id,masks,text)}/>)}
   {batch&&!active&&!canReview&&batch.stage==='mapping'&&batch.media.every(m=>m.status==='ready')&&<>
-   <div className="batch-instruction"><Users size={22}/><div><h3>{visualMedia.length?"把画面中的人物对应到姓名":"确认文字或口述中的幼儿"}</h3><p>{visualMedia.length?"点选关键帧上的人物查看对应项。同一孩子重新入画时可选同一个姓名。":"已匹配的姓名可在下方更正。"}</p></div></div>
-   {batch.media.map(m=><MappingMedia key={m.id} media={m} children={eligible} mapping={mapping} onMap={(person,id)=>{setMapping(v=>({...v,[person]:id}));if(id)setChildIds(v=>v.includes(id)?v:[...v,id]);}}
+   <div className="batch-instruction">
+    <Users size={22}/>
+    <div style={{flex:1}}>
+     <h3>{visualMedia.length?"把画面中的人物对应到姓名":"确认文字或口述中的幼儿"}</h3>
+     <p>{visualMedia.length?"系统已自动用本地人脸识别尝试匹配；可直接点「一键人脸识别」或手动微调，并点「记住 ta 的脸」越用越准。":"已匹配的姓名可在下方更正。"}</p>
+    </div>
+    {visualMedia.length>0&&faceStatus?.enabled&&canEdit&&(
+     <button type="button" className="button primary" disabled={faceBusy||busy} onClick={autoMatchFaces}>
+      {faceBusy?<Loader2 size={15} className="spin"/>:<ScanFace size={15}/>} 一键人脸识别
+     </button>
+    )}
+   </div>
+   {batch.media.map(m=><MappingMedia key={m.id} media={m} children={eligible} mapping={mapping}
+    enrolledMap={faceStatus?.entries} canLearn={Boolean(faceStatus?.enabled&&canEdit)} faceBusy={faceBusy}
+    onRemember={(personId,childId)=>void rememberFaceFromBatch(m.id,personId,childId)}
+    onMap={(person,id)=>{setMapping(v=>({...v,[person]:id}));if(id)setChildIds(v=>v.includes(id)?v:[...v,id]);}}
     onManual={(frame,box)=>manual(m.id,frame,box)} busy={busy} workOnly={works.includes(m.id)} onWork={value=>setWorks(v=>value?[...v,m.id]:v.filter(id=>id!==m.id))}/>)}
    <details open={batch.media.every(m=>m.kind==='audio')}><summary>本批观察对象（{childIds.length}名）</summary><div className="batch-children">{eligible.map(c=><label className="checkbox" key={c.id}><input type="checkbox" checked={childIds.includes(c.id)} onChange={()=>toggleChild(c.id)}/>{c.name}</label>)}</div></details>
    {childIds.length===1&&wholeVideos.map(media=><label className="checkbox" key={media.id}>
@@ -372,7 +488,7 @@ export function BatchObservation({classId,children,canEdit,initialId,onClose,onC
       <button className="button danger" disabled={busy} onClick={confirmRemove}>{remove.kind==='hide'?'确认移除':'确认删除'}</button></div>
   </div>}
   </div>
-  <div className="dialog-footer batch-footer"><span>{busy?label||'正在保存…':active?'后台处理中':canReview?'修改后，一次确认本批选中的完整结果':hasVideo?'全片观察按时间点核对':'对应对象后由AI整理'}</span>
+  <div className="dialog-footer batch-footer"><span>{busy?label||'正在保存…':active?'后台处理中':canReview?'修改后，一次确认本批选中的完整结果':hasVideo?'全片观察按时间点核对':'对应对象后自动整理'}</span>
    {canEdit&&batch&&!active&&!remove&&<button className="text-button danger" disabled={busy}
      onClick={()=>setRemove({kind:confirmedCount?'hide':'batch',id:batch.id,version:batch.version})}>
      {confirmedCount?'从看板移除本批':'删除本批任务'}
@@ -412,7 +528,7 @@ function trackCaption(media:Media,person:Person){
  return `${start===end?start:`${start}–${end}`} 秒 · ${count} 帧可用`;
 }
 
-function MappingMedia({media,children,mapping,onMap,onManual,busy,workOnly,onWork}:{media:Media;children:Child[];mapping:Record<string,string>;onMap:(person:string,id:string)=>void;onManual:(frame:number,box:Mask)=>void;busy:boolean;workOnly:boolean;onWork:(value:boolean)=>void}){
+function MappingMedia({media,children,mapping,onMap,onManual,busy,workOnly,onWork,enrolledMap,canLearn,faceBusy,onRemember}:{media:Media;children:Child[];mapping:Record<string,string>;onMap:(person:string,id:string)=>void;onManual:(frame:number,box:Mask)=>void;busy:boolean;workOnly:boolean;onWork:(value:boolean)=>void;enrolledMap?:Record<string,{aliases:string[];enrolled:boolean}>;canLearn?:boolean;faceBusy?:boolean;onRemember?:(personId:string,childId:string)=>void}){
  const [frame,setFrame]=useState(0);const [focused,setFocused]=useState<string|null>(null);const [drawing,setDrawing]=useState(false);
  const [start,setStart]=useState<{x:number;y:number}|null>(null);const [box,setBox]=useState<Mask|null>(null);
  function point(event:React.PointerEvent<HTMLDivElement>){const r=event.currentTarget.getBoundingClientRect();return{x:Math.max(0,Math.min(1,(event.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(event.clientY-r.top)/r.height))};}
@@ -424,14 +540,37 @@ function MappingMedia({media,children,mapping,onMap,onManual,busy,workOnly,onWor
     </button>)}</div>
    <div className={`batch-map-frame ${drawing?'drawing':''}`} onPointerDown={e=>{if(!drawing)return;e.currentTarget.setPointerCapture(e.pointerId);setStart(point(e));setBox(null);}} onPointerMove={e=>{if(!drawing||!start)return;const end=point(e);setBox({x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)});}} onPointerUp={()=>setStart(null)}>
     <img src={submissionView?media.frames[frame].safe_url:media.frames[frame].raw_url} alt="仅在班级内用于对应姓名的原始关键画面" draggable={false}/>
-    {media.people.flatMap(p=>p.boxes.filter(b=>b.frame===frame).map((b,i)=><button type="button" disabled={busy||drawing} aria-label={`选择画面人物 ${p.id.split('-').pop()}`}
+    {media.people.flatMap(p=>p.boxes.filter(b=>b.frame===frame).map((b,i)=>{
+     const matchedName=children.find(c=>c.id===mapping[p.id])?.name||'';
+     const isAuto=Boolean(p.suggested_child_id&&mapping[p.id]===p.suggested_child_id);
+     return <button type="button" disabled={busy||drawing} aria-label={`选择画面人物 ${p.id.split('-').pop()}`}
       onClick={()=>{setFocused(p.id);document.getElementById(`mapping-${p.id}`)?.focus();}}
-      className={`batch-person-box ${focused===p.id?'focused':''}`} key={`${p.id}-${i}`} style={{left:`${b.box.x*100}%`,top:`${b.box.y*100}%`,width:`${b.box.width*100}%`,height:`${b.box.height*100}%`}}><span>{p.id.split('-').pop()} {children.find(c=>c.id===mapping[p.id])?.name||''}</span></button>))}
+      className={`batch-person-box ${focused===p.id?'focused':''} ${isAuto?'is-face-matched':''}`} key={`${p.id}-${i}`} style={{left:`${b.box.x*100}%`,top:`${b.box.y*100}%`,width:`${b.box.width*100}%`,height:`${b.box.height*100}%`}}><span>{isAuto?'✦ ':''}{p.id.split('-').pop()} {matchedName}</span></button>;
+    }))}
     {box&&<div className="batch-person-box manual" style={{left:`${box.x*100}%`,top:`${box.y*100}%`,width:`${box.width*100}%`,height:`${box.height*100}%`}}/>}
    </div>
    <div className="batch-map-tools"><button className="button" disabled={busy} onClick={()=>{setDrawing(v=>!v);setBox(null);}}><Plus size={15}/>{drawing?'取消框选':'漏检了？手动框选'}</button>{drawing&&box&&box.width>.02&&box.height>.02&&<button className="button primary" disabled={busy} onClick={()=>{onManual(frame,box);setDrawing(false);setBox(null);}}>保存框选</button>}</div>
    {drawing&&<p className="muted">在画面上拖动，框住需要记录的幼儿。</p>}
-   <div className="batch-person-list">{media.people.map(p=><label key={p.id}><button className="text-button" onClick={()=>setFrame(p.boxes[0].frame)}>{p.id.split('-').pop()} · {trackCaption(media,p)}</button><select id={`mapping-${p.id}`} aria-label={`${p.id.split('-').pop()}对应幼儿`} value={mapping[p.id]||''} onChange={e=>onMap(p.id,e.target.value)} disabled={busy}><option value="">其他人物 / 不记录</option>{children.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>)}</div>
+   <div className="batch-person-list">{media.people.map(p=>{
+    const chosenId=mapping[p.id]||'';
+    const isAuto=Boolean(p.suggested_child_id&&chosenId===p.suggested_child_id);
+    const confPct=p.suggested_confidence?Math.min(99,Math.round(p.suggested_confidence*100)):null;
+    const isEnrolled=Boolean(chosenId&&enrolledMap?.[chosenId]?.enrolled);
+    return <label key={p.id} className="batch-person-row">
+     <button type="button" className="text-button" onClick={()=>setFrame(p.boxes[0].frame)}>{p.id.split('-').pop()} · {trackCaption(media,p)}</button>
+     <div className="batch-person-controls">
+      {isAuto&&<span className="face-auto-pill"><ScanFace size={12}/> 自动识别{confPct?` ${confPct}%`:''}</span>}
+      <select id={`mapping-${p.id}`} aria-label={`${p.id.split('-').pop()}对应幼儿`} value={chosenId} onChange={e=>onMap(p.id,e.target.value)} disabled={busy}><option value="">其他人物 / 不记录</option>{children.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      {canLearn&&chosenId&&onRemember&&(
+       <button type="button" className="face-remember-btn" disabled={busy||faceBusy}
+        title={isEnrolled?'补充这个角度的特征，让识别更准':'记住 ta 的人脸特征，下次自动认出'}
+        onClick={e=>{e.preventDefault();onRemember(p.id,chosenId);}}>
+        <UserCheck size={12}/> {isEnrolled?'补充角度':'记住 ta 的脸'}
+       </button>
+      )}
+     </div>
+    </label>;
+   })}</div>
    {!media.people.length&&media.kind==='image'&&<label className="checkbox"><input type="checkbox" checked={workOnly} onChange={e=>onWork(e.target.checked)}/>这是无人物的作品或材料照片（请在下方选一名幼儿）</label>}
    {!media.people.length&&media.kind==='video'&&<p className="muted">没有识别到可对应的人物，请选择关键画面并手动框选。</p>}
   </>:<><audio src={media.url} controls/><p className="muted">录音将按教师口述材料整理，请在下方指定幼儿；无法确认的说话人不会写入个人引语。</p></>}

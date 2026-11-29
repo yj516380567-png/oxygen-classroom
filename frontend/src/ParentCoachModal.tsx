@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import {
   concludeDiscussion,
-  createDiscussion,
+  startDiscussion,
   type DiscussionEvidence,
   type DiscussionSession,
   formatModelBadge,
@@ -54,16 +54,15 @@ export function ParentCoachModal({
     setBusy(true);
     setErrorMsg("");
     try {
-      const created = await createDiscussion(classId, {
+      const created = await startDiscussion(classId, {
         mode: "parent_coach",
         visibility: "private",
         anchor_kind: "reflection",
         persona_preset: nextScenarioId,
         topic: nextScenarioId === "custom" ? customTopic.trim() : "",
         extra_context: extraContext,
-        auto_start: true,
         localSnapshot: { evidences },
-      });
+      }, setSession);
       setSession(created);
     } catch (err) {
       const msg = (err as Error).message || "启动家长沟通陪练失败";
@@ -268,7 +267,7 @@ export function ParentCoachModal({
               })}
               {busy && (
                 <div className="coach-typing">
-                  <Loader2 size={14} className="spin" /> 正在调用 AI 实时生成家长真实回应与励主任点评…
+                  <Loader2 size={14} className="spin" /> 正在生成模拟家长回应与沟通点评…
                 </div>
               )}
               <div ref={chatEndRef} />
@@ -286,7 +285,6 @@ export function ParentCoachModal({
                   }
                 }}
                 placeholder="试着先接住家长的情绪，再同步一个客观现场片段（Enter 发送，不限轮次）…"
-                disabled={busy}
               />
               <div className="coach-input-actions">
                 <button
@@ -301,7 +299,7 @@ export function ParentCoachModal({
                 <button
                   type="button"
                   className="button primary small"
-                  disabled={busy || !replyInput.trim()}
+                  disabled={busy || !session || !replyInput.trim()}
                   onClick={() => void sendReply()}
                 >
                   <Send size={13} /> 发送回应

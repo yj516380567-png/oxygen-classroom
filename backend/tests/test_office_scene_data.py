@@ -43,4 +43,8 @@ def test_scene_links_only_confirmed_authorized_records_and_matches_compass_count
     recent=[record for record in result['recent_archives'] if record['id'].startswith('scene-')]
     assert [record['id'] for record in recent]==['scene-live','scene-older']
     assert all('档案示例幼儿' not in record['title'] for record in recent)
+    assert 'tv_feed' in result
+    assert result['tv_feed']['challenge'] and result['tv_feed']['challenge']['code']
+    assert isinstance(result['tv_feed']['alerts'], list)
+    assert isinstance(result['tv_feed']['moments'], list)
     assert client.get('/api/office/scene-data?class_id=not-my-class').status_code==403

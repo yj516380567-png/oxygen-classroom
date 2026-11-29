@@ -52,6 +52,7 @@ class LoginSession(Base):
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     teacher_id: Mapped[str] = mapped_column(String(64), index=True)
     csrf_token: Mapped[str] = mapped_column(String(100))
+    class_scope: Mapped[list | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

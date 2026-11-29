@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import * as T from "three";
-import { Minus, Pin, Plus, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus, Pin, Plus, Trees, Upload, X } from "lucide-react";
+import { playgroundRoutes, samplePlaygroundRoute, type PlaygroundRouteId } from "./officePlayground";
 import {
   archiveViewPosition,
   buildOfficeWorld,
+  CORE_FOUR_BUDDY_IDS,
+  CORE_SKILL_NAMES,
   dioramaPose,
   entryPosition,
   feltViewPosition,
   leftFeltViewPosition,
+  outdoorViewPosition,
   roundtableViewPosition,
+  tvViewPosition,
+  zoneCameraPoses,
   type GhostPinDraft,
   reviewStation,
   stations,
@@ -25,10 +31,23 @@ import {
   type ClassroomZoneId,
   clampZoneCoords,
   DEFAULT_ZONES,
+  normalizeZoneRotation,
   type SpatialAnalytics,
   type SpatialLens,
+  ZONE_LABEL_MAP,
   type ZoneLayoutItem,
 } from "./spatialIntelligence";
+
+export type CameraFocusTarget =
+  | "felt"
+  | "left-felt"
+  | "archive"
+  | "entry"
+  | "diorama"
+  | "roundtable"
+  | "tv"
+  | "outdoor"
+  | `zone:${ClassroomZoneId}`;
 
 type Props = {
   classId?: string;
@@ -43,9 +62,12 @@ type Props = {
   analytics?: SpatialAnalytics;
   zones?: ZoneLayoutItem[];
   layoutEditMode?: boolean;
+  layoutTool: "move" | "rotate";
+  selectedLayoutZone: ClassroomZoneId | null;
+  onSelectLayoutZone: (id: ClassroomZoneId) => void;
   onZonesChange?: (zones: ZoneLayoutItem[]) => void;
   onCancelLayoutEdit?: () => void;
-  focusTarget?: "felt" | "left-felt" | "archive" | "entry" | "diorama" | "roundtable" | null;
+  focusTarget?: CameraFocusTarget | null;
   focusNonce?: number;
   roundtableParticipants?: string[];
   roundtableSpeaker?: string | null;
@@ -64,6 +86,16 @@ type Props = {
 
 type View = "diorama" | "first" | "overview" | "roam";
 const stateLabel: Record<string, string> = { working: "处理中", queued: "排队", error: "待重试" };
+const BUDDY_THOUGHTS: Record<string, string[]> = {
+  coordinator: ["方桌齐齐整整，随时可以一起教研~", "看看今天有没有小朋友还没被看见", "大家都在认真观察孩子们呢"],
+  media: ["这段探索画面好清晰，留下来！", "照片或视频拖进教室我就能整理", "刚刚的彩色透明片好有意思"],
+  notice: ["先把孩子原话一字不差记下来", "多看细节，不急着贴标签", "刚才那个小动作藏着真思考"],
+  recognize: ["哇，这正好呼应成长罗盘的探究线索", "孩子正在尝试对比不同的摆法呢", "每一次试错都是悄悄发芽"],
+  respond: ["想个今晚睡前亲子聊的小问题吧", "明天区角可以多投一点透明材料", "温柔接住好奇心最重要"],
+  assemble: ["把照片和童言排成绘本成长书~", "成长册翻起来一定很温暖", "证据编号和排版都理顺啦"],
+  daily: ["记一下今天午睡和饮水情况吧", "家园日志草稿已经准备好啦", "小伢儿今天胃口不错呢"],
+  research: ["把近期的区角热度串成一条线", "美工区和建构区最近好热闹！", "可以围绕兴趣延伸下周主题"],
+};
 const movementKeys = new Set(["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "r"]);
 const interactive = "input,textarea,select,button,[contenteditable=true]";
 const spacePlaces = Object.keys(spaceLabels) as SpacePlace[];
@@ -72,30 +104,45 @@ const stationName = (id: string, rolesList: OfficeRole[] = []) =>
   id === "review" ? "方桌审核台" : isPlace(id) ? spaceLabels[id] : rolesList.find((r) => r.id === id)?.name || stations[id]?.name || id;
 const eyeHeight = 1.58;
 
+type PlaygroundCommand = PlaygroundRouteId | "forward" | "backward" | "exit";
+type PlaygroundHud = { outdoor: boolean; ready: boolean; status: string; active: boolean };
+const emptyPlaygroundHud: PlaygroundHud = { outdoor: false, ready: false, status: "", active: false };
+
 function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 }
 
 export default function OfficeScene3D(props: Props) {
-  // Default opening: miniature architectural diorama (auto-flies into golden first-person view when !reduced)
-  const [view, setView] = useState<View>(() => (props.reduced ? "first" : "diorama"));
-  const [introActive, setIntroActive] = useState(!props.reduced);
+  // Default opening: settled 2.5D architectural storybook diorama (zero sudden auto-fly into WASD)
+  const [view, setView] = useState<View>("diorama");
+  const [introActive, setIntroActive] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [nearby, setNearby] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [thoughtTick, setThoughtTick] = useState(0);
+  const [playgroundHud, setPlaygroundHud] = useState<PlaygroundHud>(emptyPlaygroundHud);
+  const playRequest = useRef<PlaygroundCommand | null>(null);
 
   const viewport = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
   const fit = useRef<HTMLDivElement>(null);
-  const viewpoint = useRef<"archive" | "entry" | "felt" | "left-felt" | "diorama" | "roundtable" | null>(null);
+  const viewpoint = useRef<CameraFocusTarget | null>(null);
   const labels = useRef<Record<string, HTMLButtonElement | null>>({});
+  const thoughtEls = useRef<Record<string, HTMLDivElement | null>>({});
   const zoneLabels = useRef<Record<string, HTMLDivElement | null>>({});
-  const latest = useRef({ ...props, view, introActive });
+  const latest = useRef({ ...props, view, introActive, thoughtTick });
   const { roles, blocked, connected, pending, lighting, onSelect } = props;
 
   useEffect(() => {
-    latest.current = { ...props, view, introActive };
-  }, [props, view, introActive]);
+    latest.current = { ...props, view, introActive, thoughtTick };
+  }, [props, view, introActive, thoughtTick]);
+
+  // Gently rotate which 2 buddies show a live thought bubble every 6.5s so the classroom feels alive without clutter
+  useEffect(() => {
+    if (props.reduced) return;
+    const timer = window.setInterval(() => setThoughtTick((t) => t + 1), 6500);
+    return () => window.clearInterval(timer);
+  }, [props.reduced]);
 
   useEffect(() => {
     props.onViewChange?.(view);
@@ -140,13 +187,17 @@ export default function OfficeScene3D(props: Props) {
     let webgl: T.WebGLRenderer | undefined;
     let world: ReturnType<typeof buildOfficeWorld> | undefined;
     try {
-      webgl = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
-      webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      webgl = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "default" });
+      // Cap DPR at 1.25x on Retina screens: stays crisp while cutting fragment shading pixels by ~31%
+      webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       webgl.outputColorSpace = T.SRGBColorSpace;
       webgl.toneMapping = T.ACESFilmicToneMapping;
-      webgl.toneMappingExposure = 1.02;
+      webgl.toneMappingExposure = 1.08;
       webgl.shadowMap.enabled = true;
-      webgl.shadowMap.type = T.PCFSoftShadowMap;
+      webgl.shadowMap.type = T.PCFShadowMap;
+      // On-demand shadow baking: avoids re-rendering 500k+ triangles into the shadow map 60x/sec when idle!
+      webgl.shadowMap.autoUpdate = false;
+      webgl.shadowMap.needsUpdate = true;
       webgl.domElement.setAttribute("aria-hidden", "true");
       room.appendChild(webgl.domElement);
       world = buildOfficeWorld(webgl);
@@ -155,7 +206,7 @@ export default function OfficeScene3D(props: Props) {
       if (latest.current.analytics) {
         world.setLens(latest.current.lens || "none", latest.current.analytics, latest.current.zones || DEFAULT_ZONES);
       }
-      world.setLayoutEditMode(Boolean(latest.current.layoutEditMode), null);
+      world.setLayoutEditMode(Boolean(latest.current.layoutEditMode), latest.current.selectedLayoutZone);
     } catch {
       world?.dispose();
       webgl?.dispose();
@@ -180,6 +231,7 @@ export default function OfficeScene3D(props: Props) {
       animate,
       route,
       moveFree,
+      playground,
       target,
       dataTargets,
       anchors,
@@ -198,8 +250,10 @@ export default function OfficeScene3D(props: Props) {
       triggerWalkRing,
       getRoundtableSeat,
       setRoundtableState,
+      consumeShadowDirty,
     } = world;
 
+    const loadPlaygroundTimer = window.setTimeout(playground.loadModels, 1050);
     const eye = new T.PerspectiveCamera(52, 16 / 9, 0.05, 65);
     const dioramaStartPos = new T.Vector3(dioramaPose.position.x, dioramaPose.position.y, dioramaPose.position.z);
     const dioramaLookAt = new T.Vector3(dioramaPose.target.x, dioramaPose.target.y, dioramaPose.target.z);
@@ -240,6 +294,8 @@ export default function OfficeScene3D(props: Props) {
       const isOrthoOverview = latest.current.view === "overview" || latest.current.view === "roam";
       const width = !isOrthoOverview ? outer.clientWidth : Math.min(outer.clientWidth, (outer.clientHeight * 16) / 9);
       const height = !isOrthoOverview ? outer.clientHeight : (width * 9) / 16;
+      // Avoid redundant WebGL framebuffer reallocations when switching diorama <-> first (prevents mid-swoop hitch!)
+      if (width === stageWidth && height === stageHeight) return;
       stageWidth = width;
       stageHeight = height;
       inner.style.width = width + "px";
@@ -252,11 +308,21 @@ export default function OfficeScene3D(props: Props) {
     resize.observe(outer);
     size();
 
-    // Opening architectural diorama -> golden first-person fly-in state
+    // Pre-compile shaders & upload textures for ceiling, cutawayWalls, and outside garden upfront
+    // so transitioning Diorama -> First-Person never stalls mid-flight!
+    const prevVis = [ceiling.visible, cutawayWalls.visible, cutawayDetails.visible, outside.visible];
+    ceiling.visible = true;
+    cutawayWalls.visible = true;
+    cutawayDetails.visible = true;
+    outside.visible = true;
+    renderer.compile(scene, eye);
+    [ceiling.visible, cutawayWalls.visible, cutawayDetails.visible, outside.visible] = prevVis;
+
+    // Settled 2.5D storybook diorama opening (first-person walk-in is always on-demand, never forced)
     const mountedAt = performance.now();
     const holdMs = 950;
     const flyMs = 1480;
-    let introCancelled = latest.current.reduced || latest.current.view !== "diorama";
+    let introCancelled = true;
     let flyTransition:
       | {
           fromPos: T.Vector3;
@@ -283,6 +349,68 @@ export default function OfficeScene3D(props: Props) {
     let closeTo = "";
     let walkPath: T.Vector3[] = [];
     let cameraGlide: { x: number; z: number; yaw: number; pitch: number } | null = null;
+    let playApproach: PlaygroundRouteId | null = null;
+    let playRide: { id: PlaygroundRouteId; distance: number; goal: number | null } | null = null;
+    let lastPlayHud = emptyPlaygroundHud;
+    let playMessage = "";
+
+    function syncPlaygroundHud() {
+      const outdoor = latest.current.view === "first" && eye.position.z > 7.30;
+      const active = Boolean(playRide);
+      const ready = playground.isReady();
+      const status = playRide ? samplePlaygroundRoute(playRide.id, playRide.distance).label : playApproach ? "走向入口" : playMessage;
+      if (outdoor !== lastPlayHud.outdoor || active !== lastPlayHud.active || ready !== lastPlayHud.ready || status !== lastPlayHud.status) {
+        lastPlayHud = { outdoor, ready, status, active };
+        setPlaygroundHud(lastPlayHud);
+      }
+    }
+
+    function startPlaygroundRoute(id: PlaygroundRouteId) {
+      const start = samplePlaygroundRoute(id, 0);
+      playMessage = "";
+      const path = route(eye.position, start);
+      if (!path.length) {
+        playMessage = "请先走到户外平台";
+        return;
+      }
+      pressed.clear();
+      cameraGlide = null;
+      playApproach = id;
+      walkPath = path;
+    }
+
+    function updatePlaygroundRoute(delta: number, direction: number, mayWalk: boolean) {
+      if (!playRide) return false;
+      const ride = playRide;
+      const sample = samplePlaygroundRoute(ride.id, ride.distance);
+      const length = playgroundRoutes[ride.id].length;
+      if (direction) ride.goal = null;
+      const target = ride.goal === null ? ride.distance + direction * sample.pace * delta :
+        T.MathUtils.lerp(ride.distance, ride.goal, Math.min(1, sample.pace * delta / Math.max(0.0001, Math.abs(ride.goal - ride.distance))));
+      const next = mayWalk ? T.MathUtils.clamp(target, 0, length) : ride.distance;
+      const nextPose = samplePlaygroundRoute(ride.id, next);
+      eye.position.set(nextPose.x, nextPose.floor + nextPose.eye, nextPose.z);
+      if (next !== ride.distance && !pointer?.dragged) {
+        const dyaw = Math.atan2(Math.sin(nextPose.yaw - yaw), Math.cos(nextPose.yaw - yaw));
+        yaw += dyaw * Math.min(1, delta * 5.2);
+        pitch += (nextPose.pitch - pitch) * Math.min(1, delta * 4.5);
+      }
+      if ((next === length || next === 0) && next !== ride.distance) {
+        playRide = null;
+        pressed.clear();
+        playMessage = "回到草地";
+        if (next === length && ride.id === "course") {
+          cameraGlide = { x: nextPose.x, z: nextPose.z, yaw: Math.PI / 2 + 0.38, pitch: -0.075 };
+        } else if (next === length && ride.id === "tower") {
+          cameraGlide = { x: nextPose.x, z: nextPose.z, yaw: Math.PI + 0.22, pitch: -0.05 };
+        }
+      } else {
+        ride.distance = next;
+        if (ride.goal === next) ride.goal = null;
+      }
+      return true;
+    }
+
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -303,12 +431,15 @@ export default function OfficeScene3D(props: Props) {
       const key = event.key.toLowerCase();
       if (movementKeys.has(key)) {
         event.preventDefault();
+        if (event.repeat && !pressed.has(key)) return;
         cancelIntro();
         flyTransition = null;
         walkPath = [];
+        playApproach = null;
+        playMessage = "";
         pressed.add(key);
       }
-      if (key === "e" && closeTo && !event.repeat) {
+      if (key === "e" && closeTo && !playRide && !event.repeat) {
         event.preventDefault();
         pressed.clear();
         selectNearby(closeTo, latest.current);
@@ -348,7 +479,19 @@ export default function OfficeScene3D(props: Props) {
     rebuildPickables();
 
     function visibleMesh(node: T.Object3D) {
-      if (!(node instanceof T.Mesh) || Array.isArray(node.material) || node.material.transparent) return false;
+      if (!(node instanceof T.Mesh)) return false;
+      if (node.userData?.hitProxy) {
+        for (let item: T.Object3D | null = node; item; item = item.parent) if (!item.visible) return false;
+        return true;
+      }
+      if (Array.isArray(node.material) || node.material.transparent) return false;
+      for (let item: T.Object3D | null = node; item; item = item.parent) if (!item.visible) return false;
+      return true;
+    }
+
+    function solidBlockerMesh(node: T.Object3D) {
+      if (!(node instanceof T.Mesh) || node.userData?.hitProxy) return false;
+      if (Array.isArray(node.material) || node.material.transparent) return false;
       for (let item: T.Object3D | null = node; item; item = item.parent) if (!item.visible) return false;
       return true;
     }
@@ -368,8 +511,8 @@ export default function OfficeScene3D(props: Props) {
         .intersectObjects([...dataTargets.keys(), ...pickables.keys()], true)
         .find(({ object }) => visibleMesh(object));
       if (!possible) return;
-      const blocker = raycaster.intersectObject(scene, true).find(({ object }) => visibleMesh(object));
-      if (!blocker || blocker.distance < possible.distance - 0.018) return;
+      const blocker = raycaster.intersectObject(scene, true).find(({ object }) => solidBlockerMesh(object));
+      if (blocker && blocker.distance < possible.distance - 0.05) return;
       for (let node: T.Object3D | null = possible.object; node; node = node.parent) {
         const object = dataTargets.get(node);
         if (object) return { object };
@@ -401,8 +544,12 @@ export default function OfficeScene3D(props: Props) {
       raycaster.far = 100;
       const hits = raycaster.intersectObjects([...zoneGroups.values()], true);
       for (const h of hits) {
+        if (h.object.userData.ignoreLayoutPick) continue;
         const zid = pickZoneGroup(h.object);
-        if (zid) return zid;
+        if (!zid) continue;
+        let node: T.Object3D | null = h.object;
+        while (node?.visible && node !== zoneGroups.get(zid)) node = node.parent;
+        if (node === zoneGroups.get(zid) && node?.visible) return zid;
       }
       return null;
     };
@@ -424,6 +571,7 @@ export default function OfficeScene3D(props: Props) {
         latest.current.onPlacePinAt?.(spot.x, spot.y, spot.wall, scale);
         return;
       }
+      if (playRide || playApproach) return;
       const pick = pointed(event);
       if (pick?.object) {
         if (pick.object.kind === "place" && pick.object.id === "felt" && latest.current.view === "first") {
@@ -468,6 +616,12 @@ export default function OfficeScene3D(props: Props) {
           pointerId: number;
           offsetX: number;
           offsetZ: number;
+          origin: ZoneLayoutItem;
+          startX: number;
+          startY: number;
+          startAngle: number;
+          nearCenter: boolean;
+          tool: Props["layoutTool"];
           zones: ZoneLayoutItem[];
           moved: boolean;
         }
@@ -480,7 +634,7 @@ export default function OfficeScene3D(props: Props) {
       if (draggingZone) {
         const finished = draggingZone;
         draggingZone = undefined;
-        setLayoutEditMode(Boolean(latest.current.layoutEditMode), null);
+        setLayoutEditMode(Boolean(latest.current.layoutEditMode), latest.current.selectedLayoutZone);
         const validCommit =
           commitZoneDrag &&
           finished.moved &&
@@ -505,16 +659,25 @@ export default function OfficeScene3D(props: Props) {
         const zid = hitZoneAtPointer(event);
         if (zid) {
           event.preventDefault();
-          const baseZones = (latest.current.zones || DEFAULT_ZONES).map((z) => ({ ...z }));
+          latest.current.onSelectLayoutZone(zid);
+          const baseZones = latest.current.zones || DEFAULT_ZONES;
           const cur = baseZones.find((z) => z.id === zid);
           const hit = projectPointerToFloor(event);
           if (cur && hit) {
+            const dx = hit.x - cur.x;
+            const dz = hit.z - cur.z;
             draggingZone = {
               id: zid,
               classId: latest.current.classId,
               pointerId: event.pointerId,
-              offsetX: cur.x - hit.x,
-              offsetZ: cur.z - hit.z,
+              offsetX: -dx,
+              offsetZ: -dz,
+              origin: cur,
+              startX: event.clientX,
+              startY: event.clientY,
+              startAngle: Math.atan2(dx, dz),
+              nearCenter: Math.hypot(dx, dz) < 0.28,
+              tool: latest.current.layoutTool,
               zones: baseZones,
               moved: false,
             };
@@ -537,15 +700,26 @@ export default function OfficeScene3D(props: Props) {
           endPointer(false);
           return;
         }
+        const drag = draggingZone;
+        const screenX = event.clientX - drag.startX;
+        if (!drag.moved && Math.hypot(screenX, event.clientY - drag.startY) < 4) return;
         const hit = projectPointerToFloor(event);
-        if (hit) {
-          const pos = clampZoneCoords(hit.x + draggingZone.offsetX, hit.z + draggingZone.offsetZ);
-          draggingZone.zones = draggingZone.zones.map((z) =>
-            z.id === draggingZone!.id ? { ...z, x: pos.x, z: pos.z } : z,
-          );
-          draggingZone.moved = true;
-          applyZoneLayout(draggingZone.zones, false);
+        if (!hit) return;
+        let transform: Partial<ZoneLayoutItem>;
+        if (drag.tool === "move") {
+          transform = clampZoneCoords(hit.x + drag.offsetX, hit.z + drag.offsetZ);
+        } else {
+          const dx = hit.x - drag.origin.x;
+          const dz = hit.z - drag.origin.z;
+          if (!drag.nearCenter && Math.hypot(dx, dz) < 0.2) return;
+          const delta = drag.nearCenter
+            ? screenX * 0.85
+            : T.MathUtils.radToDeg(Math.atan2(dx, dz) - drag.startAngle);
+          transform = { rotation: normalizeZoneRotation(drag.origin.rotation + delta) };
         }
+        drag.zones = drag.zones.map((z) => z.id === drag.id ? { ...z, ...transform } : z);
+        drag.moved = true;
+        applyZoneLayout(drag.zones, false);
         return;
       }
       if (pointer?.id === event.pointerId) {
@@ -591,7 +765,7 @@ export default function OfficeScene3D(props: Props) {
       room.removeAttribute("data-placing");
       // Subtle throttled hover inspection for movable zones, archive boxes & clickable targets
       const now = performance.now();
-      if (modalOpen() || now - lastHoverCheck < 75) return;
+      if (modalOpen() || flyTransition || cameraGlide || walkPath.length > 0 || pressed.size > 0 || now - lastHoverCheck < 140) return;
       lastHoverCheck = now;
       if (latest.current.layoutEditMode) {
         const hoveredZone = hitZoneAtPointer(event);
@@ -600,8 +774,8 @@ export default function OfficeScene3D(props: Props) {
         return;
       }
       const hit = pointed(event);
-      if (hit?.object?.kind === "child-archive") {
-        setHoveredArchive(hit.object.id);
+      if (hit?.object?.kind === "child-archive" || hit?.object?.kind === "teacher-archive") {
+        setHoveredArchive(hit.object.kind === "teacher-archive" ? `teacher:${hit.object.id}` : hit.object.id);
         hoveredSignId = "archives";
         room.setAttribute("data-pointed", "");
       } else {
@@ -705,8 +879,17 @@ export default function OfficeScene3D(props: Props) {
     let lastLens: SpatialLens | undefined = latest.current.lens;
     let lastAnalytics: SpatialAnalytics | undefined = latest.current.analytics;
     let lastLayoutEdit: boolean | undefined = latest.current.layoutEditMode;
+    let lastLayoutZone = latest.current.selectedLayoutZone;
     let lastRolesSig = latest.current.roles.map((r) => `${r.id}:${r.avatar_color || ""}:${r.avatar_style || ""}`).join("|");
     let displayedSnapshot: SceneSnapshot | undefined;
+    let lastShadowBake = 0;
+    const lastTransforms = new WeakMap<HTMLElement, string>();
+    const setTransform = (el: HTMLElement, next: string) => {
+      if (lastTransforms.get(el) !== next) {
+        lastTransforms.set(el, next);
+        el.style.transform = next;
+      }
+    };
 
     function move(position: T.Vector3, step: number, dx: number, dz: number) {
       motion.copy(right).multiplyScalar(dx).addScaledVector(forward, dz).normalize();
@@ -789,10 +972,28 @@ export default function OfficeScene3D(props: Props) {
 
     function updateFrame(now: number) {
       frame = requestAnimationFrame(updateFrame);
-      if (document.hidden || now - last < 16) return;
+      if (document.hidden) return;
+      const context = latest.current;
+      // Freeze the background of ordinary overlays while camera and roundtable transitions keep running.
+      const isModal = modalOpen();
+      const sceneMoving = viewpoint.current || cameraGlide || flyTransition || context.roundtableParticipants?.length;
+      if (isModal && !sceneMoving && context.snapshot === displayedSnapshot && context.view === lastView && context.lighting === lastLighting) {
+        return;
+      }
+      // Adaptive FPS: silky 60 FPS while interacting/moving/flying, cool 24 FPS while resting/reading!
+      const isInteracting =
+        pressed.size > 0 ||
+        Boolean(pointer?.dragged) ||
+        Boolean(draggingZone) ||
+        Boolean(flyTransition) ||
+        Boolean(cameraGlide) ||
+        walkPath.length > 0 ||
+        playRide?.goal != null ||
+        Boolean(flying);
+      const minInterval = isInteracting ? 16 : 41;
+      if (now - last < minInterval) return;
       const delta = last ? Math.min((now - last) / 1000, 0.055) : 1 / 60;
       last = now;
-      const context = latest.current;
 
       const rolesSig = context.roles
         .map((r) => `${r.id}:${r.avatar_color || ""}:${r.avatar_style || ""}:${r.seat_x ?? ""}:${r.seat_z ?? ""}`)
@@ -810,10 +1011,11 @@ export default function OfficeScene3D(props: Props) {
         lastClassId = context.classId;
         if (draggingZone) endPointer(false);
       }
-      if (context.layoutEditMode !== lastLayoutEdit) {
+      if (context.layoutEditMode !== lastLayoutEdit || context.selectedLayoutZone !== lastLayoutZone) {
         if (!context.layoutEditMode && draggingZone) endPointer(false);
-        setLayoutEditMode(Boolean(context.layoutEditMode), draggingZone?.id ?? null);
+        setLayoutEditMode(Boolean(context.layoutEditMode), draggingZone?.id ?? context.selectedLayoutZone);
         lastLayoutEdit = context.layoutEditMode;
+        lastLayoutZone = context.selectedLayoutZone;
       }
       if (context.zones && context.zones !== lastZones && !draggingZone) {
         applyZoneLayout(context.zones, true);
@@ -857,6 +1059,11 @@ export default function OfficeScene3D(props: Props) {
         cameraGlide = null;
         const prevView = lastView;
         lastView = context.view;
+        if (context.view !== "first") {
+          playRide = null;
+          playApproach = null;
+          playMessage = "";
+        }
         if (context.view === "diorama") {
           if (prevView === "first" && !context.reduced) {
             startFlyToDiorama(now);
@@ -878,6 +1085,7 @@ export default function OfficeScene3D(props: Props) {
             cutawayWalls.visible = true;
             cutawayDetails.visible = false;
             outside.visible = true;
+            renderer.shadowMap.needsUpdate = true;
           }
         } else {
           flyTransition = null;
@@ -887,6 +1095,7 @@ export default function OfficeScene3D(props: Props) {
           outside.visible = false;
         }
         size();
+        renderer.shadowMap.needsUpdate = true;
       }
 
       // Viewpoint glide shortcuts (Archive / Felt Wall / Left Felt Wall / Entry) — even interrupt & retarget mid-flight!
@@ -894,38 +1103,55 @@ export default function OfficeScene3D(props: Props) {
         const vp = viewpoint.current;
         viewpoint.current = null;
         walkPath = [];
+        playRide = null;
+        playApproach = null;
+        playMessage = "";
+        if (vp === "outdoor") playground.loadModels();
         if ((vp === "felt" || vp === "left-felt") && context.placingPin) {
           const nextWall: "right" | "left" = vp === "left-felt" ? "left" : "right";
           lastGhostSpot = { wall: nextWall, x: 0.5, y: 0.48 };
           setGhostPin(context.placingPin, lastGhostSpot.x, lastGhostSpot.y, nextWall);
         }
         if (vp !== "diorama") {
+          const zoneKey = vp.startsWith("zone:") ? (vp.slice(5) as ClassroomZoneId) : null;
           const dest =
-            vp === "archive"
-              ? { x: archiveViewPosition.x, z: archiveViewPosition.z, yaw: archiveViewPosition.yaw, pitch: -0.07 }
-              : vp === "felt"
-                ? { x: feltViewPosition.x, z: feltViewPosition.z, yaw: feltViewPosition.yaw, pitch: feltViewPosition.pitch }
-                : vp === "left-felt"
-                  ? {
-                      x: leftFeltViewPosition.x,
-                      z: leftFeltViewPosition.z,
-                      yaw: leftFeltViewPosition.yaw,
-                      pitch: leftFeltViewPosition.pitch,
-                    }
-                  : vp === "roundtable"
-                    ? {
-                        x: roundtableViewPosition.x,
-                        z: roundtableViewPosition.z,
-                        yaw: roundtableViewPosition.yaw,
-                        pitch: roundtableViewPosition.pitch,
-                      }
-                    : { x: entryPosition.x, z: entryPosition.z, yaw: entryPosition.yaw, pitch: -0.02 };
+            zoneKey && zoneCameraPoses[zoneKey]
+              ? zoneCameraPoses[zoneKey]
+              : vp === "outdoor"
+                ? outdoorViewPosition
+                : vp === "archive"
+                  ? { x: archiveViewPosition.x, z: archiveViewPosition.z, yaw: archiveViewPosition.yaw, pitch: -0.07 }
+                  : vp === "felt"
+                    ? { x: feltViewPosition.x, z: feltViewPosition.z, yaw: feltViewPosition.yaw, pitch: feltViewPosition.pitch }
+                    : vp === "left-felt"
+                      ? {
+                          x: leftFeltViewPosition.x,
+                          z: leftFeltViewPosition.z,
+                          yaw: leftFeltViewPosition.yaw,
+                          pitch: leftFeltViewPosition.pitch,
+                        }
+                      : vp === "roundtable"
+                        ? {
+                            x: roundtableViewPosition.x,
+                            z: roundtableViewPosition.z,
+                            yaw: roundtableViewPosition.yaw,
+                            pitch: roundtableViewPosition.pitch,
+                          }
+                        : vp === "tv"
+                          ? {
+                              x: tvViewPosition.x,
+                              z: tvViewPosition.z,
+                              yaw: tvViewPosition.yaw,
+                              pitch: tvViewPosition.pitch,
+                            }
+                          : { x: entryPosition.x, z: entryPosition.z, yaw: entryPosition.yaw, pitch: -0.02 };
           if (context.reduced) {
             flyTransition = null;
             ceiling.visible = true;
             cutawayWalls.visible = true;
             cutawayDetails.visible = false;
             outside.visible = true;
+            renderer.shadowMap.needsUpdate = true;
             eye.position.set(dest.x, eyeHeight, dest.z);
             yaw = dest.yaw;
             pitch = dest.pitch;
@@ -939,6 +1165,27 @@ export default function OfficeScene3D(props: Props) {
           }
         }
       }
+
+      if (playRequest.current && !flyTransition) {
+        const command = playRequest.current;
+        playRequest.current = null;
+        if (context.view === "first" && !modalOpen() && !flyTransition && playground.isReady()) {
+          if (command === "course" || command === "tower") startPlaygroundRoute(command);
+          else if (playRide) {
+            const length = playgroundRoutes[playRide.id].length;
+            if (command === "exit") {
+              playRide.goal = playRide.distance < length / 2 ? 0 : length;
+              if (playRide.distance === 0 || playRide.distance === length) playRide = null;
+            } else {
+              playRide.goal = T.MathUtils.clamp(playRide.distance + (command === "forward" ? 1.7 : -1.7), 0, length);
+            }
+          } else if (command === "exit" && playApproach) {
+            playApproach = null;
+            walkPath = [];
+          }
+        }
+      }
+      syncPlaygroundHud();
 
       // Active Diorama <-> First-Person cinematic swoop
       if (flyTransition) {
@@ -975,6 +1222,7 @@ export default function OfficeScene3D(props: Props) {
             cutawayWalls.visible = true;
             cutawayDetails.visible = false;
             outside.visible = true;
+            renderer.shadowMap.needsUpdate = true;
             if (!introCancelled) {
               introCancelled = true;
               setIntroActive(false);
@@ -995,56 +1243,68 @@ export default function OfficeScene3D(props: Props) {
 
         if (first) {
           const turn = Number(pressed.has("r")) - Number(pressed.has("q"));
-          if (x || z || turn || context.reduced) {
-            cameraGlide = null;
-            if (x || z || turn) walkPath = [];
-          }
-          if (cameraGlide) {
-            const k = 1 - Math.exp(-8.5 * delta);
-            eye.position.x += (cameraGlide.x - eye.position.x) * k;
-            eye.position.z += (cameraGlide.z - eye.position.z) * k;
-            const dyaw = Math.atan2(Math.sin(cameraGlide.yaw - yaw), Math.cos(cameraGlide.yaw - yaw));
-            yaw += dyaw * k;
-            pitch += (cameraGlide.pitch - pitch) * k;
-            if (
-              Math.hypot(cameraGlide.x - eye.position.x, cameraGlide.z - eye.position.z) < 0.02 &&
-              Math.abs(dyaw) < 0.01 &&
-              Math.abs(cameraGlide.pitch - pitch) < 0.01
-            ) {
-              eye.position.x = cameraGlide.x;
-              eye.position.z = cameraGlide.z;
-              yaw = cameraGlide.yaw;
-              pitch = cameraGlide.pitch;
+          if (updatePlaygroundRoute(delta, z, mayWalk)) {
+            yaw += turn * delta * 1.35;
+            faceCamera();
+          } else {
+            if (x || z || turn || context.reduced) {
               cameraGlide = null;
+              if (x || z || turn) walkPath = [];
             }
-          } else if (walkPath.length) {
-            const nextPt = walkPath[0];
-            const dx = nextPt.x - eye.position.x;
-            const dz = nextPt.z - eye.position.z;
-            const dist = Math.hypot(dx, dz);
-            const step = 3.1 * delta;
-            if (dist <= step) {
-              eye.position.x = nextPt.x;
-              eye.position.z = nextPt.z;
-              walkPath.shift();
-            } else {
-              eye.position.x += (dx / dist) * step;
-              eye.position.z += (dz / dist) * step;
-              const desiredYaw = Math.atan2(dx, -dz);
-              const dyaw = Math.atan2(Math.sin(desiredYaw - yaw), Math.cos(desiredYaw - yaw));
-              yaw += dyaw * Math.min(1, delta * 3.8);
+            if (cameraGlide) {
+              const k = 1 - Math.exp(-8.5 * delta);
+              eye.position.x += (cameraGlide.x - eye.position.x) * k;
+              eye.position.z += (cameraGlide.z - eye.position.z) * k;
+              const dyaw = Math.atan2(Math.sin(cameraGlide.yaw - yaw), Math.cos(cameraGlide.yaw - yaw));
+              yaw += dyaw * k;
+              pitch += (cameraGlide.pitch - pitch) * k;
+              if (
+                Math.hypot(cameraGlide.x - eye.position.x, cameraGlide.z - eye.position.z) < 0.02 &&
+                Math.abs(dyaw) < 0.01 &&
+                Math.abs(cameraGlide.pitch - pitch) < 0.01
+              ) {
+                eye.position.x = cameraGlide.x;
+                eye.position.z = cameraGlide.z;
+                yaw = cameraGlide.yaw;
+                pitch = cameraGlide.pitch;
+                cameraGlide = null;
+              }
+            } else if (walkPath.length) {
+              const nextPt = walkPath[0];
+              const dx = nextPt.x - eye.position.x;
+              const dz = nextPt.z - eye.position.z;
+              const dist = Math.hypot(dx, dz);
+              const step = 3.1 * delta;
+              if (dist <= step) {
+                eye.position.x = nextPt.x;
+                eye.position.z = nextPt.z;
+                walkPath.shift();
+              } else {
+                eye.position.x += (dx / dist) * step;
+                eye.position.z += (dz / dist) * step;
+                const desiredYaw = Math.atan2(dx, -dz);
+                const dyaw = Math.atan2(Math.sin(desiredYaw - yaw), Math.cos(desiredYaw - yaw));
+                yaw += dyaw * Math.min(1, delta * 3.8);
+              }
             }
+            yaw += turn * delta * 1.35;
+            right.set(Math.cos(yaw), 0, Math.sin(yaw));
+            forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
+            if (x || z) move(eye.position, 2.75 * delta, x, z);
+            const targetEye = playApproach ? 0.87 : eyeHeight;
+            eye.position.y += (targetEye - eye.position.y) * Math.min(1, delta * 8.5);
+            if (playApproach && !walkPath.length) {
+              const start = samplePlaygroundRoute(playApproach, 0);
+              playRide = { id: playApproach, distance: 0, goal: null };
+              playApproach = null;
+              yaw = start.yaw;
+              pitch = start.pitch;
+            }
+            faceCamera();
           }
-          yaw += turn * delta * 1.35;
-          right.set(Math.cos(yaw), 0, Math.sin(yaw));
-          forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
-          if (x || z) move(eye.position, 2.75 * delta, x, z);
-          eye.position.y = eyeHeight;
-          faceCamera();
         } else if (context.view === "diorama") {
-          // Pause subtle breathing drift while dragging zone layout so table dragging stays razor-accurate
-          const drift = context.reduced || context.layoutEditMode ? 0 : Math.sin(now * 0.00035) * 0.45;
-          eye.position.set(dioramaStartPos.x + drift, dioramaStartPos.y, dioramaStartPos.z);
+          // Keep diorama camera calm & razor-steady (eliminates pointless 60Hz full-scene + DOM label re-rasterization!)
+          eye.position.copy(dioramaStartPos);
           eye.lookAt(dioramaLookAt);
           eye.updateMatrixWorld();
         } else {
@@ -1053,6 +1313,7 @@ export default function OfficeScene3D(props: Props) {
         }
 
         // Update AI helper actors (built-in + custom dynamic agents)
+        let anyActorWalking = false;
         for (const [id, actor] of actors) {
           if (!actor.body.visible) continue;
           const role = context.roles.find((item) => item.id === id);
@@ -1118,9 +1379,18 @@ export default function OfficeScene3D(props: Props) {
               const change = Math.atan2(Math.sin(yawTarget - actor.body.rotation.y), Math.cos(yawTarget - actor.body.rotation.y));
               actor.body.rotation.y += context.reduced ? change : change * Math.min(1, delta * 9);
             }
+            const isSeatedAtDesk = !walking && !player && !idleWalk && !rtSeat && (goal === "home" || goal === "work");
             if (isSpeakingHere) working = true;
+            if (walking) anyActorWalking = true;
+            animate(actor, now / 1000, walking, working && !walking && !player, context.reduced, delta, isSeatedAtDesk);
+            continue;
           }
-          animate(actor, now / 1000, walking, working && !walking && !player, context.reduced);
+          if (walking) anyActorWalking = true;
+          animate(actor, now / 1000, walking, working && !walking && !player, context.reduced, delta, false);
+        }
+        if (anyActorWalking && now - lastShadowBake > 160) {
+          renderer.shadowMap.needsUpdate = true;
+          lastShadowBake = now;
         }
 
         const nearestId = mayWalk ? interaction(first) : "";
@@ -1174,11 +1444,14 @@ export default function OfficeScene3D(props: Props) {
         }
       }
 
-      // GPU-positioned 3D floating glass signs (supports ALL built-in + custom dynamic agents!)
+      // GPU-positioned 3D floating glass signs (clean zero-overlap density across Diorama / Lens / First-Person!)
       const cam = activeCamera();
       const isFirst = context.view === "first" && !flyTransition;
       const isDiorama = context.view === "diorama" && !flyTransition;
-      const signIds = [...context.roles.map((r) => r.id), "review", ...spacePlaces];
+      const lensOverlayActive = context.lens === "heatmap" || context.lens === "social";
+      const visibleRoles = context.roles.filter((r) => !stations[r.id] || CORE_FOUR_BUDDY_IDS.has(r.id));
+      const roleIds = new Set(visibleRoles.map((r) => r.id));
+      const signIds = [...visibleRoles.map((r) => r.id), "review", ...spacePlaces];
       for (const id of signIds) {
         const labelEl = labels.current[id];
         if (!labelEl) continue;
@@ -1188,39 +1461,63 @@ export default function OfficeScene3D(props: Props) {
           continue;
         }
         const activeRole =
-          context.roles.find((role) => role.id === id)?.status === "working" ||
+          visibleRoles.find((role) => role.id === id)?.status === "working" ||
           Boolean(context.roundtableParticipants?.includes(id));
         const isReviewPending = id === "review" && context.pending > 0;
-        const showHere = flyTransition
+        const isHighlight = activeRole || isReviewPending || hoveredSignId === id || closeTo === id;
+        const showHere = flyTransition || context.layoutEditMode
           ? false
-          : isDiorama
-            ? activeRole || isReviewPending || hoveredSignId === id
-            : !isFirst ||
-              activeRole ||
-              isReviewPending ||
-              hoveredSignId === id ||
-              closeTo === id;
+          : lensOverlayActive
+            ? id === "archives" || activeRole || hoveredSignId === id
+            : isDiorama
+              ? id === "review" || id === "archives" || id === "felt" || activeRole || hoveredSignId === id
+              : !isFirst || roleIds.has(id) || id === "review" || isHighlight;
         const inFront = !isFirst || motion.copy(worldPoint).sub(eye.position).dot(lookDirection) > 0.55;
         const v = projected.copy(worldPoint).project(cam);
         const visible = showHere && inFront && Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.94 && Math.abs(v.z) < 1;
         const nextVisible = visible ? "true" : "false";
+        const nextAmbient = isHighlight ? "false" : "true";
         if (labelEl.dataset.visible !== nextVisible) labelEl.dataset.visible = nextVisible;
+        if (labelEl.dataset.ambient !== nextAmbient) labelEl.dataset.ambient = nextAmbient;
         if (visible && stageWidth > 0 && stageHeight > 0) {
-          const px = ((v.x + 1) * 0.5 * stageWidth).toFixed(1);
-          const py = ((1 - v.y) * 0.5 * stageHeight).toFixed(1);
-          labelEl.style.transform = `translate3d(${px}px,${py}px,0) translate(-50%,-105%)`;
+          const px = Math.round((v.x + 1) * 0.5 * stageWidth);
+          const py = Math.round((1 - v.y) * 0.5 * stageHeight);
+          setTransform(labelEl, `translate3d(${px}px,${py}px,0) translate(-50%,-105%)`);
+        }
+
+        // Project at most ONE calm floating Thought Bubble at a time (never in Heatmap/Social lens!)
+        const thoughtEl = thoughtEls.current[id];
+        if (thoughtEl) {
+          const roleIdx = visibleRoles.findIndex((r) => r.id === id);
+          const totalRoles = Math.max(1, visibleRoles.length);
+          const featuredA = context.thoughtTick % totalRoles;
+          const showThought =
+            visible &&
+            !flyTransition &&
+            !lensOverlayActive && !context.layoutEditMode &&
+            !isDiorama &&
+            (activeRole || hoveredSignId === id || closeTo === id || roleIdx === featuredA);
+          const nextTV = showThought ? "true" : "false";
+          if (thoughtEl.dataset.visible !== nextTV) thoughtEl.dataset.visible = nextTV;
+          if (showThought && stageWidth > 0 && stageHeight > 0) {
+            const px = Math.round((v.x + 1) * 0.5 * stageWidth);
+            const py = Math.round((1 - v.y) * 0.5 * stageHeight - 34);
+            setTransform(thoughtEl, `translate3d(${px}px,${py}px,0) translate(-50%,-100%)`);
+          }
         }
       }
 
-      // Project floating Zone pills ONLY when Heatmap/Social lens or Layout Edit mode is active (0 resting clutter!)
-      const showZoneTags =
-        !flyTransition && (context.lens === "heatmap" || context.lens === "social" || Boolean(context.layoutEditMode));
+      // Project floating Zone pills ONLY for the 7 real kindergarten zones (show review only during Layout Edit!)
+      const zoneActiveMode =
+        context.lens === "heatmap" || context.lens === "social" || Boolean(context.layoutEditMode);
+      const showZoneTags = !flyTransition && zoneActiveMode;
       const activeZones = draggingZone ? draggingZone.zones : context.zones || DEFAULT_ZONES;
       for (const z of activeZones) {
         const el = zoneLabels.current[z.id];
         if (!el) continue;
         const grp = zoneGroups.get(z.id);
-        if (!grp || !showZoneTags) {
+        const allowThisZone = Boolean(context.layoutEditMode) || z.isCoreZone;
+        if (!grp || !showZoneTags || !allowThisZone) {
           if (el.dataset.visible !== "false") el.dataset.visible = "false";
           continue;
         }
@@ -1229,14 +1526,20 @@ export default function OfficeScene3D(props: Props) {
         const v = projected.copy(selected).project(cam);
         const visible = inFront && Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.94 && Math.abs(v.z) < 1;
         const nextVisible = visible ? "true" : "false";
+        const nextAmbient = zoneActiveMode ? "false" : "true";
         if (el.dataset.visible !== nextVisible) el.dataset.visible = nextVisible;
+        if (el.dataset.ambient !== nextAmbient) el.dataset.ambient = nextAmbient;
         if (visible && stageWidth > 0 && stageHeight > 0) {
-          const px = ((v.x + 1) * 0.5 * stageWidth).toFixed(1);
-          const py = ((1 - v.y) * 0.5 * stageHeight).toFixed(1);
-          el.style.transform = `translate3d(${px}px,${py}px,0) translate(-50%,-105%)`;
+          const px = Math.round((v.x + 1) * 0.5 * stageWidth);
+          const py = Math.round((1 - v.y) * 0.5 * stageHeight);
+          setTransform(el, `translate3d(${px}px,${py}px,0) translate(-50%,-105%)`);
         }
       }
 
+      if (consumeShadowDirty()) {
+        renderer.shadowMap.needsUpdate = true;
+        lastShadowBake = now;
+      }
       renderer.render(scene, cam);
     }
 
@@ -1256,6 +1559,7 @@ export default function OfficeScene3D(props: Props) {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", blur);
+      window.clearTimeout(loadPlaygroundTimer);
       world.dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -1291,11 +1595,16 @@ export default function OfficeScene3D(props: Props) {
     );
   }
 
-  function seePlace(place: "archive" | "felt" | "left-felt" | "entry") {
+  function seePlace(place: "archive" | "felt" | "left-felt" | "entry" | "outdoor") {
     setIntroActive(false);
     viewpoint.current = place;
     setView("first");
     setNearby("");
+    viewport.current?.focus({ preventScroll: true });
+  }
+
+  function commandPlayground(command: PlaygroundCommand) {
+    playRequest.current = command;
     viewport.current?.focus({ preventScroll: true });
   }
 
@@ -1315,7 +1624,7 @@ export default function OfficeScene3D(props: Props) {
       ref={viewport}
       tabIndex={-1}
       className={`office-room office-3d-room lighting-${lighting} ${view === "first" ? "office-first-person" : ""} ${view === "diorama" ? "office-diorama-mode" : ""} ${props.layoutEditMode ? "office-layout-edit" : ""}`}
-      aria-label={view === "diorama" ? "见芽 OPC 实景教室微缩沙盘" : view === "first" ? "见芽 OPC 实景教室第一视角" : "见芽 OPC 教室总览"}
+      aria-label={view === "diorama" ? "氧气教室 实景教室微缩沙盘" : view === "first" ? "氧气教室 实景教室第一视角" : "氧气教室 教室总览"}
       onDragOver={(e) => {
         if (props.onDropFiles && e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -1330,7 +1639,9 @@ export default function OfficeScene3D(props: Props) {
       <div className="office-3d-viewport" ref={fit}>
         <div className="office-3d-renderer" ref={mount} />
         <div className="office-3d-signs">
-          {roles.map((role) => (
+          {roles
+            .filter((role) => !stations[role.id] || CORE_FOUR_BUDDY_IDS.has(role.id))
+            .map((role) => (
             <button
               className={`office-3d-sign ${connected ? role.status : "paused"}${nearby === role.id ? " nearby" : ""}`}
               key={role.id}
@@ -1343,10 +1654,68 @@ export default function OfficeScene3D(props: Props) {
               onClick={() => onSelect(role.id)}
             >
               <i aria-hidden="true" />
-              {role.name}
+              {CORE_SKILL_NAMES[role.id] || role.name}
               {connected && stateLabel[role.status] && <small>{stateLabel[role.status]}</small>}
             </button>
           ))}
+          {roles
+            .filter((role) => !stations[role.id] || CORE_FOUR_BUDDY_IDS.has(role.id))
+            .map((role, rIdx) => {
+            const tvFeed = props.snapshot.data?.tv_feed;
+            const topAlert = tvFeed?.alerts?.[0];
+            const topMoment = tvFeed?.moments?.[0];
+            const zoneEntries = props.analytics
+              ? Object.entries(props.analytics.zoneCounts).sort((a, b) => b[1] - a[1])
+              : [];
+            const hottestZone = zoneEntries.length && zoneEntries[0][1] > 0
+              ? { label: ZONE_LABEL_MAP[zoneEntries[0][0] as ClassroomZoneId] || zoneEntries[0][0], count: zoneEntries[0][1] }
+              : null;
+            const quietChild = props.analytics?.quietChildren?.[0];
+            const derivedPool: Record<string, string[]> = {
+              coordinator: [
+                ...(pending > 0 ? [`方桌上有 ${pending} 份学习故事等老师把关`] : []),
+                ...(quietChild ? [`档案提醒：${quietChild.name}近期观察较少，今天多关注一下`] : []),
+                ...(tvFeed && tvFeed.alert_count > 0 ? [`大屏雷达标出 ${tvFeed.alert_count} 位宝宝需离园沟通`] : []),
+              ],
+              daily: [
+                ...(topAlert ? [`连续趋势：${topAlert.child_name} · ${topAlert.focus.split("；")[0]}`] : []),
+                ...(tvFeed ? [`今日班况已登记 ${tvFeed.today_logged}/${tvFeed.total_children} 位`] : []),
+              ],
+              respond: [
+                ...(topAlert ? [`建议离园和${topAlert.child_name}家长轻声对一下近况`] : []),
+                ...(tvFeed?.challenge ? [`今日照护一练：${tvFeed.challenge.scene}案例可演练`] : []),
+              ],
+              research: [
+                ...(hottestZone && hottestZone.count > 0 ? [`近30天「${hottestZone.label}」最热闹（${hottestZone.count}条观察）`] : []),
+                ...(props.snapshot.monthTheme ? [`本月主题「${props.snapshot.monthTheme.slice(0, 12)}」持续沉淀中`] : []),
+              ],
+              assemble: [
+                ...(topMoment ? [`新入册：《${topMoment.title.slice(0, 11)}》已同步大屏与成长册`] : []),
+                ...(props.snapshot.data?.archive_total ? [`档案室已汇聚 ${props.snapshot.data.archive_total} 份真实成长证据`] : []),
+              ],
+            };
+            const basePool = BUDDY_THOUGHTS[role.id] || [role.phase || "随时待命，一起看见孩子~"];
+            const pool = [...(derivedPool[role.id] || []), ...basePool];
+            const bubbleText =
+              connected && role.status === "working"
+                ? role.phase || "正在认真帮老师整理素材…"
+                : pool[(thoughtTick + rIdx) % pool.length];
+            return (
+              <div
+                key={`thought-${role.id}`}
+                ref={(el) => {
+                  if (el) thoughtEls.current[role.id] = el;
+                  else delete thoughtEls.current[role.id];
+                }}
+                className={`office-3d-thought ${connected && role.status === "working" ? "is-working" : ""}`}
+                aria-hidden="true"
+              >
+                <span>{bubbleText}</span>
+                <i className="dot-lg" />
+                <i className="dot-sm" />
+              </div>
+            );
+          })}
           {spacePlaces.map((id) => (
             <button
               type="button"
@@ -1385,15 +1754,42 @@ export default function OfficeScene3D(props: Props) {
                   zoneLabels.current[zone.id] = el;
                 }}
                 className={`office-3d-sign zone-heat-sign ${props.layoutEditMode ? "is-edit" : count > 0 && heat > 0.62 ? "is-warm" : count > 0 ? "is-active" : "is-calm"}`}
+                data-layout-selected={props.layoutEditMode && props.selectedLayoutZone === zone.id ? "true" : undefined}
                 aria-hidden="true"
               >
                 <span>{zone.label}</span>
-                {props.layoutEditMode ? <small>拖移</small> : <small>{count} 条</small>}
+                {props.layoutEditMode
+                  ? props.selectedLayoutZone === zone.id && <small>{props.layoutTool === "rotate" ? "旋转" : "移动"}</small>
+                  : <small>{count} 条</small>}
               </div>
             );
           })}
         </div>
-        {view === "first" && nearby && !blocked && (
+        {!blocked && !props.layoutEditMode && !props.placingPin && (view === "first" || view === "diorama") && (
+          <div className="office-playground-controls" role="group" aria-label="户外玩具">
+            {!playgroundHud.outdoor ? (
+              <button type="button" onClick={() => seePlace("outdoor")}><Trees size={15} /> 去户外</button>
+            ) : playgroundHud.active ? (
+              <>
+                <span role="status">{playgroundHud.status}</span>
+                <button type="button" onClick={() => commandPlayground("backward")}><ArrowDown size={14} /> 后退</button>
+                <button type="button" onClick={() => commandPlayground("forward")}><ArrowUp size={14} /> 前进</button>
+                <button type="button" onClick={() => commandPlayground("exit")}>返回草地</button>
+              </>
+            ) : playgroundHud.status === "走向入口" ? (
+              <><span role="status">走向入口</span><button type="button" onClick={() => commandPlayground("exit")}>取消</button></>
+            ) : (
+              <>
+                {playgroundHud.status && <span role="status">{playgroundHud.status}</span>}
+                <button type="button" disabled={!playgroundHud.ready} onClick={() => commandPlayground("course")}>
+                  <Trees size={15} /> {playgroundHud.ready ? "钻进爬筒" : "正在加载玩具"}
+                </button>
+                <button type="button" disabled={!playgroundHud.ready} onClick={() => commandPlayground("tower")}>攀爬塔和滑梯</button>
+              </>
+            )}
+          </div>
+        )}
+        {view === "first" && nearby && !blocked && !playgroundHud.outdoor && (
           <button className="office-nearby-action" onClick={() => selectNearby(nearby)}>
             <kbd>E</kbd> {stationName(nearby, roles)}
           </button>
@@ -1462,7 +1858,7 @@ export default function OfficeScene3D(props: Props) {
           <div className="office-drop-overlay" aria-live="polite">
             <div className="office-drop-ring">
               <Upload size={26} />
-              <strong>松手交给见芽伙伴</strong>
+              <strong>松手交给氧气伙伴</strong>
               <span>照片、视频或录音将直接进入观察整理</span>
             </div>
           </div>

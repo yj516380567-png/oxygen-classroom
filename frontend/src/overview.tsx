@@ -9,7 +9,7 @@ export function ApplicationOverview({classId,onOpen,onRecord}:{classId:string;on
  if(!value)return <div className="panel">{error||'正在读取应用概览'}</div>;
  const total=value.declared;
  return <div className="application-overview">
-  <section className="overview-intro panel"><div><span className="eyebrow">MIYA CLASSROOM · SMART COMPASS</span><h2>{value.class_name}教师专属工作台</h2><p>从观察材料出发，由AI整理完整结果，教师最后一次审核。</p></div><div className="overview-source">应用统计来源<br/><strong>{total?'负责人填报累计':'待负责人填写'}</strong></div></section>
+  <section className="overview-intro panel"><div><span className="eyebrow">班级概览</span><h2>{value.class_name}教师专属工作台</h2><p>从观察材料出发，由伙伴协助整理完整记录，教师把好最后一道专业关。</p></div><div className="overview-source">应用统计来源<br/><strong>{total?'负责人填报累计':'待负责人填写'}</strong></div></section>
   <div className="overview-metrics">
    <section><CalendarDays size={23}/><span>开始应用</span><strong>{total?total.started_on.replaceAll('-','.'):'待填写'}</strong><small>本次申报起始时间</small></section>
    <section><Users size={23}/><span>参与教师</span><strong>{total?.teacher_count??'待填写'}<em>{total?'人':''}</em></strong><small>负责人填报参与人数</small></section>

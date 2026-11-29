@@ -73,6 +73,53 @@ export type FeltPin = {
 
 export type ArchiveRecord = { id: string; title: string; observed_at: string; archived_at: string };
 
+export type TvChannel = "radar" | "moments" | "theater";
+
+export type TvAlertItem = {
+  child_id: string;
+  child_name: string;
+  priority: "high" | "medium";
+  focus: string;
+  detail: string;
+};
+
+export type TvMomentItem = {
+  id: string;
+  child_id: string;
+  child_name: string;
+  title: string;
+  activity: string;
+  day: string;
+  quote: string;
+  photo_url: string;
+};
+
+export type TvChallenge = {
+  id: string;
+  code: string;
+  region_tag: string;
+  scene: string;
+  title: string;
+  behavior_cue: string;
+  failed_practice: string;
+  success_practice: string;
+  key_phrase: string;
+  decode_note: string;
+};
+
+export type TvFeed = {
+  day: string;
+  today_logged: number;
+  present_today: number;
+  total_children: number;
+  pending_observations: number;
+  alert_count: number;
+  pending_care_reactions: number;
+  alerts: TvAlertItem[];
+  moments: TvMomentItem[];
+  challenge: TvChallenge | null;
+};
+
 export type SceneData = {
   archive_total: number;
   recent_archives: ArchiveRecord[];
@@ -83,6 +130,7 @@ export type SceneData = {
   month_period?: string;
   month_theme?: string;
   felt_pins?: FeltPin[];
+  tv_feed?: TvFeed;
   sectors: Sector[];
 };
 
@@ -101,12 +149,29 @@ export const workflowSteps = [
   { id: "archives", label: "已归档", unit: "条", color: "#e3e8f0", strong: "#435675" },
 ] as const;
 
+export type TeacherArchiveId = "daily" | "care" | "research" | "felt" | "growth";
+
+export const teacherArchives: {
+  id: TeacherArchiveId;
+  title: string;
+  short: string;
+  subtitle: string;
+  tone: "green" | "walnut";
+}[] = [
+  { id: "daily", title: "今日班况总账", short: "班况总账", subtitle: "一日生活与考勤", tone: "green" },
+  { id: "care", title: "回应照护案例", short: "照护案例", subtitle: "异常雷达与西湖库", tone: "walnut" },
+  { id: "research", title: "班级教研闭环", short: "班级教研", subtitle: "五步闭环研讨", tone: "green" },
+  { id: "felt", title: "月度主题环创", short: "主题环创", subtitle: "毛毡主题与展陈", tone: "walnut" },
+  { id: "growth", title: "幼儿成长手册", short: "成长手册", subtitle: "月度与学期档案", tone: "green" },
+];
+
 export type SpaceObject =
   | { kind: "place"; id: SpacePlace; wall?: "right" | "left" }
   | { kind: "desk"; id: string }
   | { kind: "sector"; id: number }
   | { kind: "file"; id: string }
   | { kind: "child-archive"; id: string }
+  | { kind: "teacher-archive"; id: TeacherArchiveId }
   | { kind: "felt-pin"; id: string }
   | { kind: "step"; id: WorkflowStep }
   | { kind: "activity" };
@@ -122,6 +187,8 @@ export type SceneSnapshot = {
   monthTheme?: string;
   feltPins?: FeltPin[];
   windowLabel?: string;
+  tvChannel?: TvChannel;
+  tvMomentIndex?: number;
 };
 
 const archivedDay = new Intl.DateTimeFormat("zh-CN", {
@@ -145,4 +212,18 @@ export function workflowValues(snapshot: SceneSnapshot | null): Record<WorkflowS
     review: snapshot?.pending ?? null,
     archives: snapshot?.data?.archive_total ?? null,
   };
+}
+export const officePartners = [
+  { skillId: "observer", roleId: "notice", name: "观察记录员", stages: ["media", "notice"], modelRoles: ["media", "notice"] },
+  { skillId: "interpreter", roleId: "recognize", name: "成长解读官", stages: ["recognize", "respond", "guidance"], modelRoles: ["guidance"] },
+  { skillId: "care_aide", roleId: "daily", name: "照护与家园助手", stages: ["daily", "care"], modelRoles: ["daily"] },
+  { skillId: "curator", roleId: "coordinator", name: "教研与档案管家", stages: ["assemble", "research", "coordinator"], modelRoles: ["research"] },
+] as const;
+
+export type OfficeSkillId = (typeof officePartners)[number]["skillId"];
+
+export function officePartnerFor(roleId: string) {
+  return officePartners.find((partner) =>
+    partner.skillId === roleId || partner.stages.some((stage) => stage === roleId),
+  );
 }

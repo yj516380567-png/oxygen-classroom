@@ -8,7 +8,12 @@ type IdentityState = {
 type SyncState = {
   configured:boolean; enabled:boolean; admin:boolean; counts:Record<string,number>;
   setup:string; unscheduled:{id:string;title:string}[];
-  entries:{kind:string;id:string;status:string;error:string;allow_retry?:boolean}[];
+  class_data_bound?:boolean; private_data_bound?:boolean; personal_available?:boolean;
+  entries:{kind:string;id:string;status:string;error:string;allow_retry?:boolean;personal?:boolean}[];
+};
+const syncKinds:Record<string,string> = {
+  observation:"观察档案", action:"支持回访", child:"幼儿名册", discussion:"教研讨论",
+  discussion_turn:"教研发言", chat:"伙伴对话", chat_message:"对话消息",
 };
 export const tableSyncLabels:Record<string,string> = {
   pending:"待同步",sending:"同步中",synced:"已同步",check:"正在核实",unknown:"待核实",failed:"连接或配置失败",
@@ -61,6 +66,21 @@ export function WorkspaceData({classId, children, notice}: {
     return api(`/identities/${childId}/enrollment`,{method:"POST",body});
   }
 
+  function syncDataset(personal:boolean, bound:boolean) {
+    const scope = personal?"private-data":"class-data";
+    return action(
+      ()=>post(`/table-sync/${scope}/${bound?"queue":"setup"}${query}`,{}),
+      bound?"已检查历史记录并补入同步队列":"已核对表格权限，历史记录已加入同步队列",
+    );
+  }
+
+  function mayRetry(entry:SyncState["entries"][number]) {
+    if (!sync) return false;
+    if (entry.personal) return !!sync.private_data_bound;
+    if (!sync.admin) return false;
+    return ["observation","action"].includes(entry.kind)?sync.enabled:!!sync.class_data_bound;
+  }
+
   return <>
     <nav className="workspace-tool-tabs" aria-label="数据管理">
       <button type="button" aria-pressed={tab==="identities"} onClick={()=>setTab("identities")}>幼儿归类</button>
@@ -81,11 +101,11 @@ export function WorkspaceData({classId, children, notice}: {
           method:"PUT",body:JSON.stringify({aliases:alias.split(/[、，,]/).map(value=>value.trim()).filter(Boolean)}),
         }),"已保存文字别名")}>保存别名</button>
         {identity.configured && <>
-          <label>监护人专项同意记录编号<input value={reference} onChange={event=>setReference(event.target.value)}/></label>
-          <label>三张同一幼儿的单人照片<input key={childId} type="file" accept="image/*" multiple
-            onChange={event=>setPhotos(Array.from(event.target.files || []))}/></label>
-          <button className="button primary" disabled={busy||reference.trim().length<2||photos.length!==3}
-            onClick={()=>action(enroll,"已保存加密的人脸模板")}>{enrolled?"更新人脸建档":"完成人脸建档"}</button>
+          <label>监护人专项同意记录编号（可选，留空自动使用班内授权）<input value={reference} placeholder="例：2026-班内已签同意书" onChange={event=>setReference(event.target.value)}/></label>
+          <label>1–5 张同一幼儿的清晰正面单人照片<input key={childId} type="file" accept="image/*" multiple
+            onChange={event=>setPhotos(Array.from(event.target.files || []).slice(0,5))}/></label>
+          <button className="button primary" disabled={busy||photos.length<1||photos.length>5}
+            onClick={()=>action(enroll,"已保存加密的人脸模板")}>{enrolled?"补充 / 更新人脸建档":"完成人脸建档"}</button>
         </>}
         {enrolled && <>
           {!revoke ? <button className="button danger" disabled={busy} onClick={()=>setRevoke(true)}>撤回人脸建档</button> :
@@ -100,7 +120,23 @@ export function WorkspaceData({classId, children, notice}: {
       <p>{sync.enabled?"已启用园方钉钉多维表同步":tableSyncLabels[sync.setup]}</p>
       {sync.setup==="demo"?<p>正式班级绑定表格后，可同步已审核的学习故事和支持回访。</p>:
         <p>同步已审核的学习故事、罗盘线索、支持行动和回访。</p>}
-      <div className="button-row">{Object.entries(sync.counts).map(([key,count])=><span className="tag" key={key}>{tableSyncLabels[key] || key} {count}</span>)}</div>
+      {sync.setup!=="demo" && sync.class_data_bound!==undefined && <div className="workspace-reference-list">
+        <div className="button-row">
+          <span>班级资料 · {sync.class_data_bound?"已绑定":"待绑定"}</span>
+          {sync.admin && <button type="button" className="button" disabled={busy}
+            onClick={()=>void syncDataset(false, !!sync.class_data_bound)}>
+            {sync.class_data_bound?"补同步班级资料":"创建或关联班级表格"}
+          </button>}
+        </div>
+        <div className="button-row">
+          <span>个人对话 · {sync.private_data_bound?"已绑定本人私有表":"待绑定"}</span>
+          {sync.personal_available && <button type="button" className="button" disabled={busy}
+            onClick={()=>void syncDataset(true, !!sync.private_data_bound)}>
+            {sync.private_data_bound?"补同步个人对话":"创建个人私有表"}
+          </button>}
+        </div>
+      </div>}
+      <div className="button-row">{Object.entries(sync.counts).map(([key,count])=><span className="tag" key={key}>{tableSyncLabels[key] || "待核对"} {count}</span>)}</div>
       {!!sync.unscheduled.length&&<section className="workspace-reference-list">
         <h3>已归档但未同步</h3>
         {sync.unscheduled.map(item=><div className="button-row" key={item.id}>
@@ -112,12 +148,12 @@ export function WorkspaceData({classId, children, notice}: {
         </div>)}
       </section>}
       <div className="workspace-reference-list">{sync.entries.map(entry=><details key={`${entry.kind}:${entry.id}`}>
-        <summary>{entry.kind==="action"?"支持回访":"观察档案"} · {tableSyncLabels[entry.status] || entry.status}</summary>
+        <summary>{entry.personal?"个人 · ":""}{syncKinds[entry.kind] || "同步记录"} · {tableSyncLabels[entry.status] || "待核对"}</summary>
         <p>记录编号 {entry.id}</p>{entry.error&&<p role="status">{entry.error}</p>}
-        {sync.admin&&["unknown","failed"].includes(entry.status)&&<button className="button" disabled={busy||!sync.enabled}
+        {mayRetry(entry)&&["unknown","failed"].includes(entry.status)&&<button className="button" disabled={busy}
           onClick={()=>action(()=>post(`/table-sync/${entry.kind}/${entry.id}/check`,{}),"已提交同步处理")}>
           {entry.status==="unknown"?"重新回读":"重新同步"}</button>}
-        {sync.admin&&entry.status==="unknown"&&entry.allow_retry&&<button className="button" disabled={busy||!sync.enabled}
+        {mayRetry(entry)&&entry.status==="unknown"&&entry.allow_retry&&<button className="button" disabled={busy}
           onClick={()=>action(()=>post(`/table-sync/${entry.kind}/${entry.id}/check?retry=true`,{}),"已提交核对后的同步")}>按回读结果再同步</button>}
       </details>)}</div>
     </>}

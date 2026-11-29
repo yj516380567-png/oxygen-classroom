@@ -2,6 +2,7 @@ import { MemorySources } from "./ResponsiveCare";
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, Pencil, Plus, X } from 'lucide-react';
 import { Analysis, Asset, LearningMethodReferences, Observation, Reference, TeacherGuidance, activityOptions, allClues, api, dateLabel, submissionView, readableObservation } from './api';
+import { cleanActivityLabel } from './spatialIntelligence';
 
 type Props={observation:Observation;value:Analysis;onChange:(value:Analysis)=>void;readOnly?:boolean};
 const parts=[['notice','注意','我看见你的学习'],['recognize','识别','这些经历里的成长'],['respond','回应','接下来 我们一起']] as const;
@@ -17,7 +18,7 @@ export function LearningStory({observation:row,value,onChange,readOnly=false}:Pr
  const notes=[...(value.teacher_notes||[]),...(value.notice?[value.notice]:[])];
  const readable=(text:string)=>readableObservation(text,row);
  return <div className="learning-story">
-  <header className="learning-story-heading"><div><span className="eyebrow"><BookOpen size={14}/> 孩子的学习故事</span><h2>{value.record?.title||row.title}</h2><p>{row.child_name}<span>·</span>{dateLabel(row.observed_at)}<span>·</span>{value.record?.activity||row.activity}</p></div>
+  <header className="learning-story-heading"><div><span className="eyebrow"><BookOpen size={14}/> 孩子的学习故事</span><h2>{value.record?.title||row.title}</h2><p>{row.child_name}<span>·</span>{dateLabel(row.observed_at)}<span>·</span>{cleanActivityLabel(value.record?.activity||row.activity,value.record?.title||row.title,row.notes)}</p></div>
    {!readOnly&&<button className={`button ${editing?'primary':''}`} onClick={()=>setEditing(v=>!v)}>{editing?<Check size={16}/>:<Pencil size={16}/>} {editing?'完成修改':'修改内容'}</button>}
   </header>
   {editing&&<div className="story-meta-editor"><label>故事标题<input value={value.record?.title||row.title} onChange={e=>record('title',e.target.value)}/></label><label>活动情境<select value={value.record?.activity||row.activity} onChange={e=>record('activity',e.target.value)}>{activityOptions.map(a=><option key={a}>{a}</option>)}</select></label></div>}

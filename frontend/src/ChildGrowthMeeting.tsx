@@ -14,7 +14,7 @@ import {
 import type { Child, Observation } from "./api";
 import {
   concludeDiscussion,
-  createDiscussion,
+  startDiscussion,
   type DiscussionEvidence,
   type DiscussionSession,
   formatModelBadge,
@@ -92,13 +92,12 @@ export function ChildGrowthMeeting({
     if (!consented) return;
     let active = true;
     setBusy(true);
-    createDiscussion(child.class_id, {
+    startDiscussion(child.class_id, {
       mode: "child_review",
       anchor_kind: "child",
       anchor_id: child.id,
       topic: `${child.name} · 近期跨情境个体成长观察会`,
       participant_ids: ["recognize", "research", "respond"],
-      auto_start: true,
       localSnapshot: {
         anchor_kind: "child",
         anchor_id: child.id,
@@ -106,7 +105,7 @@ export function ChildGrowthMeeting({
         low_evidence: childConfirmedObs.length < 2,
         evidences: localEvidences,
       },
-    })
+    }, (created) => { if (active) setSession(created); })
       .then((created) => {
         if (!active) return;
         setSession(created);
@@ -404,12 +403,11 @@ export function ChildGrowthMeeting({
                   }
                 }}
                 placeholder="补充近两周生活/游戏细节，或向三位伙伴追问具体问题（不设轮次上限）…"
-                disabled={busy}
               />
               <button
                 type="button"
                 className="icon-btn primary"
-                disabled={busy || !followup.trim()}
+                disabled={busy || !session || !followup.trim()}
                 onClick={() => void handleStep()}
                 aria-label="发送补充并深挖一轮"
               >

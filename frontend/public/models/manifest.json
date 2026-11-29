@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "models": {
+    "plant": "/models/plant-monstera.glb?v=1795881950",
+    "buddy_coordinator": "/models/buddy-coordinator-idle.glb?v=1795881950",
+    "chair_kids": "/models/chair-kids.glb?v=1795881950",
+    "table_round": "/models/kids-table-round.glb?v=1795881950",
+    "armchair": "/models/armchair-boucle.glb?v=1795881950",
+    "lounge_chair": "/models/lounge-chair.glb?v=1795881950",
+    "chair_studio": "/models/chair-studio.glb?v=1795881950",
+    "piano": "/models/piano-upright.glb?v=1795881950",
+    "teepee_tent": "/models/teepee-tent.glb?v=1795881950",
+    "buddy_media": "/models/buddy-media-rigged.glb?v=1795881950",
+    "buddy_notice": "/models/buddy-notice-rigged.glb?v=1795881950",
+    "buddy_recognize": "/models/buddy-recognize-rigged.glb?v=1795881950",
+    "buddy_respond": "/models/buddy-respond-rigged.glb?v=1795881950",
+    "buddy_assemble": "/models/buddy-assemble-rigged.glb?v=1795881950",
+    "buddy_daily": "/models/buddy-daily-rigged.glb?v=1795881950",
+    "buddy_research": "/models/buddy-research-rigged.glb?v=1795881950",
+    "archive_box_child": "/models/archive-box-child.glb?v=1795881950",
+    "archive_box_teacher_green": "/models/archive-box-teacher-green.glb?v=1795881950",
+    "archive_box_teacher_walnut": "/models/archive-box-teacher-walnut.glb?v=1795881950",
+    "workstation_desk": "/models/workstation-desk.glb?v=1795881950",
+    "prop_art_table": "/models/prop-art-table.glb?v=1795881950",
+    "prop_puzzle_scale": "/models/prop-puzzle-scale.glb?v=1795881950",
+    "prop_art_easel": "/models/prop-art-easel.glb?v=1795881950",
+    "prop_play_kitchen": "/models/prop-play-kitchen.glb?v=1795881950",
+    "prop_blocks_bridge": "/models/prop-blocks-bridge.glb?v=1795881950",
+    "prop_pikler_arch": "/models/prop-pikler-arch.glb?v=1795881950",
+    "prop_soft_climb": "/models/prop-soft-climb.glb?v=1795881950",
+    "prop_outdoor_beam": "/models/prop-outdoor-beam.glb?v=1795881950",
+    "prop_stepping_stones": "/models/prop-stepping-stones.glb?v=1795881950",
+    "prop_outdoor_slide": "/models/prop-outdoor-slide.glb?v=1795881950",
+    "prop_planter_box": "/models/prop-planter-box.glb?v=1795881950",
+    "prop_courtyard_tree": "/models/prop-courtyard-tree.glb?v=1795881950",
+    "prop_tea_table": "/models/prop-tea-table.glb?v=1795881950",
+    "prop_music_stand": "/models/prop-music-stand.glb?v=1795881950",
+    "prop_terrace_handle": "/models/prop-terrace-handle.glb?v=1795952860",
+    "prop_disc_lamp": "/models/prop-disc-lamp.glb?v=1795952859",
+    "prop_linear_lamp": "/models/prop-linear-lamp.glb?v=1795952860",
+    "prop_ceiling_fan": "/models/prop-ceiling-fan.glb?v=1795952859",
+    "prop_garden_pavilion": "/models/prop-garden-pavilion.glb?v=1795952860",
+    "prop_garden_tree_airier": "/models/prop-garden-tree-airier.glb?v=1795952861",
+    "playground_balance_mound": "/models/playground-balance-mound.glb?v=1795955606",
+    "playground_climb_tower": "/models/playground-climb-tower.glb?v=1795955606",
+    "playground_covered_bridge": "/models/playground-covered-bridge.glb?v=1795955606",
+    "playground_crawl": "/models/playground-crawl.glb?v=1795955607",
+    "playground_ivory_pod": "/models/playground-ivory-pod.glb?v=1795955607",
+    "playground_landing": "/models/playground-landing.glb?v=1795955607",
+    "playground_leaf_deck": "/models/playground-leaf-deck.glb?v=1795955607",
+    "playground_purple_pod": "/models/playground-purple-pod.glb?v=1795955608",
+    "playground_ramp": "/models/playground-ramp.glb?v=1795955608",
+    "playground_slide": "/models/playground-slide.glb?v=1795955608",
+    "playground_stairs": "/models/playground-stairs.glb?v=1795955609"
+  },
+  "animations": {
+    "buddy_coordinator": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_media": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_notice": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_respond": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_assemble": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_recognize": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_daily": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    },
+    "buddy_research": {
+      "idle": "/models/buddy-coordinator-idle.glb?v=1795881950",
+      "walk": "/models/buddy-coordinator-walk.glb?v=1795881950"
+    }
+  }
+}

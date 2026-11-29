@@ -1,14 +1,32 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { corkGrain, gardenView, oakGrain, paperGrain, walnutHerringbone } from "./officeFinish";
+import {
+  archiveLinenGrain,
+  boucleBump,
+  classroomCircleRugTexture,
+  corkGrain,
+  feltBump,
+  oakBump,
+  oakGrain,
+  oakRoughness,
+  paperGrain,
+  playMatTexture,
+  sunbeamTexture,
+  walnutHerringbone,
+} from "./officeFinish";
+import { buildGarden, gardenGrass } from "./officeGarden";
+import { buildPlayground, playgroundDoorView, playgroundYard } from "./officePlayground";
+import { mountGlbSlot, type GlbAnimController, type GlbSlotId } from "./officeGlbLoader";
 import { deskPainter, liveSurface, text } from "./officeSurfaces";
 import {
+  officePartners,
   type FeltPin,
   type LightingMood,
   type SceneSnapshot,
   type SpaceObject,
   type SpacePlace,
+  teacherArchives,
   type WorkflowStep,
   workflowSteps,
   workflowValues,
@@ -31,48 +49,74 @@ export type GhostPinDraft = {
 };
 
 type Position = { x: number; z: number };
+type Blocker = Position & { width: number; depth: number; yaw?: number };
 type Station = Position & { name: string; color: number; asset: string; hair: number; style: string };
 
-// Direction A Nordic Ceramic-Wood Art-Toy Palette (harmonious oat, sand, sage, clay & warm chestnut — zero harsh neon!)
+function rotateOffset(x: number, z: number, yaw: number): Position {
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  return { x: x * cos + z * sin, z: z * cos - x * sin };
+}
+
+// Streamlined 4 Core Merged Skill Staff seated cleanly at the ONE rear-center oak studio table (zero clipping!)
+// (Legacy role keys preserved for backward-compatible handoff/state mapping; only CORE_FOUR_BUDDY_IDS render in 3D!)
+export const CORE_FOUR_BUDDY_IDS = new Set<string>(officePartners.map((partner) => partner.roleId));
+export const CORE_SKILL_NAMES: Record<string, string> = Object.fromEntries(
+  officePartners.map((partner) => [partner.roleId, partner.name]),
+);
+
+export const reviewStation = { x: 0.35, z: -1.45 };
+
 export const stations: Record<string, Station> = {
-  media: { x: -3.15, z: 0.35, name: "媒师傅", color: 0xcab8a0, asset: "camera", hair: 0x5c4534, style: "curly" },
-  notice: { x: -1.15, z: -0.65, name: "实师傅", color: 0xc29378, asset: "book", hair: 0x73543e, style: "bob" },
-  recognize: { x: 4.35, z: 1.95, name: "识主任", color: 0x95a898, asset: "compass", hair: 0x695a4e, style: "glasses" },
-  respond: { x: 4.15, z: 4.25, name: "励主任", color: 0xd3b58c, asset: "plant", hair: 0x543e30, style: "pony" },
-  assemble: { x: 2.65, z: -3.35, name: "合师傅", color: 0x8ea298, asset: "tray", hair: 0x4b3b30, style: "glasses" },
-  daily: { x: -4.25, z: -2.95, name: "日志老师", color: 0xcfb4a5, asset: "diary", hair: 0x674e3d, style: "clip" },
-  research: { x: 3.95, z: -1.45, name: "教研老师", color: 0xaab2a5, asset: "charts", hair: 0x5d4c3f, style: "streak" },
-  coordinator: { x: -0.65, z: 1.35, name: "罗盘管家", color: 0x869e87, asset: "clipboard", hair: 0x554032, style: "neat" },
+  media: { x: 0.89, z: -2.21, name: "观察记录员", color: 0xcab8a0, asset: "camera", hair: 0x5c4534, style: "curly" },
+  notice: { x: 0.89, z: -2.21, name: "观察记录员", color: 0xc29378, asset: "book", hair: 0x73543e, style: "bob" },
+  recognize: { x: 0.89, z: -0.69, name: "成长解读官", color: 0x95a898, asset: "compass", hair: 0x695a4e, style: "glasses" },
+  respond: { x: 0.89, z: -0.69, name: "成长解读官", color: 0xd3b58c, asset: "plant", hair: 0x543e30, style: "pony" },
+  assemble: { x: -0.19, z: -2.21, name: "教研与档案管家", color: 0x8ea298, asset: "tray", hair: 0x4b3b30, style: "glasses" },
+  daily: { x: -0.19, z: -0.69, name: "照护与家园助手", color: 0xcfb4a5, asset: "diary", hair: 0x674e3d, style: "clip" },
+  research: { x: -0.19, z: -2.21, name: "教研与档案管家", color: 0xaab2a5, asset: "charts", hair: 0x5d4c3f, style: "streak" },
+  coordinator: { x: -0.19, z: -2.21, name: "教研与档案管家", color: 0x869e87, asset: "clipboard", hair: 0x554032, style: "neat" },
 };
 
-export const reviewStation = { x: 0.45, z: 1.65 };
-/** Architectural Direction-A interior entry framing the continuous felt wall, luxury glass archive gallery & spacious low tables. */
-export const entryPosition = { x: -4.45, z: 4.65, yaw: 0.72 };
-export const archiveViewPosition = { x: 0.55, z: -1.85, yaw: 0 };
-export const feltViewPosition = { x: 0.45, z: -2.05, yaw: Math.PI / 2, pitch: 0.02 };
-export const leftFeltViewPosition = { x: -0.35, z: 0.15, yaw: -Math.PI / 2, pitch: 0.02 };
-export const roundtableViewPosition = { x: -1.65, z: 4.55, yaw: 0.76, pitch: -0.14 };
+/** Eye-level indoor entry framing 7 zones & looking straight out through the open south terrace doors! */
+export const entryPosition = { x: -3.25, z: 3.15, yaw: 0.58 };
+export const archiveViewPosition = { x: 0.55, z: -2.05, yaw: 0 };
+export const feltViewPosition = { x: 0.45, z: -1.85, yaw: Math.PI / 2, pitch: 0.02 };
+export const leftFeltViewPosition = { x: -0.35, z: 0.25, yaw: -Math.PI / 2, pitch: 0.02 };
+export const tvViewPosition = { x: 2.55, z: 3.55, yaw: Math.PI / 2, pitch: -0.02 };
+export const roundtableViewPosition = { x: -1.55, z: 1.55, yaw: 0.62, pitch: -0.12 };
+export const outdoorViewPosition = playgroundDoorView;
+export const zoneCameraPoses: Record<ClassroomZoneId, { x: number; z: number; yaw: number; pitch: number }> = {
+  reading: { x: 2.25, z: 3.25, yaw: 2.35, pitch: -0.10 },
+  blocks: { x: -1.25, z: 1.75, yaw: -2.35, pitch: -0.14 },
+  art: { x: -1.75, z: 0.45, yaw: -1.65, pitch: -0.10 },
+  puzzle: { x: -1.85, z: -1.75, yaw: -1.92, pitch: -0.14 },
+  performance: { x: 2.15, z: -1.25, yaw: 1.92, pitch: -0.10 },
+  dramatic: { x: 1.75, z: 1.65, yaw: 1.68, pitch: -0.10 },
+  sports: { x: -0.35, z: 4.55, yaw: Math.PI, pitch: -0.08 },
+  review: { x: -1.55, z: 1.55, yaw: 0.62, pitch: -0.12 },
+};
 export const dioramaPose = {
-  position: { x: -7.4, y: 12.2, z: 13.6 },
-  target: { x: 0.5, y: 0.55, z: -0.25 },
+  position: { x: -10.4, y: 15.6, z: 20.6 },
+  target: { x: 0.25, y: 0.45, z: 2.35 },
 };
 
-const joint = { x: 4.25, z: 3.05 };
+const joint = { x: 0.35, z: -1.45 };
+// Exact seated facing yaw toward the rear-center 4-seat oak studio table
 const buddyYaw: Record<string, number> = {
-  media: 0.95,
-  notice: 0.65,
-  recognize: -1.25,
-  respond: -1.65,
-  assemble: 0.15,
-  daily: 0.85,
-  research: -1.05,
-  coordinator: -0.45,
+  media: 0,
+  notice: 0, // Seated on -Z side of studio table, facing +Z toward table
+  recognize: Math.PI, // Seated on +Z side of studio table, facing -Z toward table
+  respond: Math.PI,
+  assemble: 0,
+  daily: Math.PI, // Seated on +Z side of studio table, facing -Z toward table
+  research: 0,
+  coordinator: 0, // Seated on -Z side of studio table, facing +Z toward table
 };
 
-const wood = 0xc09b72;
-const pale = 0xdec099;
-const cream = 0xf5f0e7;
-const trim = 0x927250;
+const pale = 0xe8d4b5;
+const cream = 0xfaf6ee;
+const trim = 0xb99d7a;
 const compassColors = [0xd5936a, 0xe2b775, 0x8ca684, 0x83a4a4, 0x8c95b4, 0xb08b9f];
 const skinColors = [0xf0c9ad, 0xe8bea0, 0xf2ceb3, 0xe7bb9c, 0xdfb292, 0xebc3a6, 0xdcb091, 0xe6bca0];
 const fullWidth = 12.7;
@@ -142,31 +186,53 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   const materials = new Map<string, T.MeshStandardMaterial>();
   const geometries = new Map<string, T.BufferGeometry>();
 
-  // Direction A sunlit architectural key/fill lighting + dedicated Direction C luxury amber gallery lights for Archive Room!
-  const hemi = new T.HemisphereLight(0xfcf7ee, 0xb89f82, 0.84);
+  // Direction A sunlit architectural key/fill lighting + streamlined single amber Archive Gallery light!
+  const hemi = new T.HemisphereLight(0xfcf7ee, 0xb89f82, 0.92);
   const sun = new T.DirectionalLight(0xffecd0, 2.85);
   sun.position.set(4.8, 8.4, 14.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 0.1, far: 38 });
-  sun.shadow.normalBias = 0.022;
-  sun.shadow.bias = -0.00018;
-  sun.shadow.radius = 3.8;
+  // 1024x1024 PCFShadowMap baked on demand: crisp warm sunlight at ~1/4 shadow GPU cost!
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -14.5, right: 13.5, top: 16.5, bottom: -11.5, near: 0.1, far: 42 });
+  sun.shadow.normalBias = 0.025;
+  sun.shadow.bias = -0.00022;
+  sun.shadow.radius = 2.0;
 
-  const bounce = new T.DirectionalLight(0xd9e6f0, 0.36);
+  const bounce = new T.DirectionalLight(0xd9e6f0, 0.44);
   bounce.position.set(-7.5, 5.8, -5.5);
 
+  // Evening-only room fill lights (disabled during daytime to cut PBR fragment shader light count from 7 -> 4!)
   const warmCenter = new T.PointLight(0xffdcb0, 0.34, 13, 1.6);
   warmCenter.position.set(0.2, 3.0, 1.5);
-  // Twin warm amber museum lights illuminating the Direction C luxury walnut Archive Gallery!
-  const warmArchive = new T.PointLight(0xffba63, 1.85, 8.5, 1.45);
-  warmArchive.position.set(-1.1, 2.55, -5.55);
-  const warmArchiveRight = new T.PointLight(0xffba63, 1.85, 8.5, 1.45);
-  warmArchiveRight.position.set(2.35, 2.55, -5.55);
+  warmCenter.visible = false;
+  // Single centered 2900K pure creamy warm-white museum light illuminating the Archive Gallery (zero orange/yellow cast!)
+  const warmArchive = new T.PointLight(0xfff0d6, 1.32, 10.2, 1.5);
+  warmArchive.position.set(0.65, 2.75, -5.45);
   const warmFelt = new T.PointLight(0xffe0b2, 0.36, 9.5, 1.6);
   warmFelt.position.set(4.5, 2.55, 0.4);
+  warmFelt.visible = false;
 
-  scene.add(hemi, sun, bounce, warmCenter, warmArchive, warmArchiveRight, warmFelt);
+  scene.add(hemi, sun, bounce, warmCenter, warmArchive, warmFelt);
+
+  let shadowDirty = true;
+  const markShadowDirty = () => {
+    shadowDirty = true;
+  };
+  const consumeShadowDirty = () => {
+    if (!shadowDirty) return false;
+    shadowDirty = false;
+    return true;
+  };
+
+  // Shared 16-triangle invisible hit-proxy assets so hovering/clicking NEVER CPU-raycasts 700k GLB triangles!
+  const hitProxyMat = new T.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    colorWrite: false,
+  });
+  const buddyHitGeo = new T.CylinderGeometry(0.32, 0.32, 1.52, 8);
+  const roundTableHitGeo = new T.CylinderGeometry(0.74, 0.74, 0.52, 8);
 
   const camera = new T.OrthographicCamera(-14.6, 14.6, 8.2125, -8.2125, 0.1, 100);
   camera.position.set(0, 26, 12.96);
@@ -269,7 +335,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     return mesh(geometries.get(key)!, color, parent, x, y, z, roughness, metalness);
   }
 
-  const blockers: { x: number; z: number; width: number; depth: number }[] = [];
+  const blockers: Blocker[] = [];
   const block = (x: number, z: number, width: number, depth: number) => blockers.push({ x, z, width, depth });
   const ceiling = new T.Group();
   const cutawayWalls = new T.Group();
@@ -299,23 +365,82 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     return surface;
   }
 
+  const glbAbort = new AbortController();
   const oak = oakGrain();
+  const oakBumpTex = oakBump();
+  const oakRoughTex = oakRoughness();
   const walnutTex = walnutHerringbone();
   const cork = corkGrain();
+  const corkBumpTex = feltBump();
+  const boucleBumpTex = boucleBump();
+  const sunbeamTex = sunbeamTexture();
+  const circleRugTex = classroomCircleRugTexture();
+  const playMatTex = playMatTexture();
   const paper = paperGrain();
-  const gardenTextures: Record<LightingMood, T.CanvasTexture> = {
-    morning: gardenView("morning"),
-    afternoon: gardenView("afternoon"),
-    evening: gardenView("evening"),
-  };
+  const gardenGrassTex = gardenGrass();
+  const lawnGrassTex = gardenGrassTex.clone();
+  lawnGrassTex.repeat.set(3.25, 1.45);
 
-  // Tactile PBR materials — Direction A warm sunlit oak + Direction C luxury walnut gallery!
-  const woodFinish = new T.MeshStandardMaterial({ map: oak, color: 0xdec099, roughness: 0.40, metalness: 0.03 });
-  const floorFinish = new T.MeshStandardMaterial({ map: oak, color: 0xe6d2b6, roughness: 0.46, metalness: 0.04 });
-  const walnutFloorFinish = new T.MeshStandardMaterial({ map: walnutTex, color: 0xf4eadc, roughness: 0.38, metalness: 0.04 });
-  const corkFinish = new T.MeshStandardMaterial({ map: cork, roughness: 0.94, metalness: 0 });
+  // Tactile PBR materials calibrated to real classroom.jpg & style-reference.png (pale blonde birch + warm camel felt)!
+  const woodFinish = new T.MeshStandardMaterial({
+    map: oak,
+    bumpMap: oakBumpTex,
+    bumpScale: 0.011,
+    roughnessMap: oakRoughTex,
+    color: 0xeae0cf,
+    roughness: 0.42,
+    metalness: 0.02,
+  });
+  const floorFinish = new T.MeshStandardMaterial({
+    map: oak,
+    bumpMap: oakBumpTex,
+    bumpScale: 0.016,
+    roughnessMap: oakRoughTex,
+    color: 0xf1ebe0,
+    roughness: 0.44,
+    metalness: 0.03,
+  });
+  const walnutFloorFinish = new T.MeshStandardMaterial({
+    map: walnutTex,
+    bumpMap: oakBumpTex,
+    bumpScale: 0.014,
+    color: 0xf4ece0,
+    roughness: 0.40,
+    metalness: 0.03,
+  });
+  const corkFinish = new T.MeshStandardMaterial({
+    map: cork,
+    bumpMap: corkBumpTex,
+    bumpScale: 0.024,
+    roughness: 0.94,
+    metalness: 0,
+  });
+  const boucleSageMat = new T.MeshStandardMaterial({
+    color: 0x99bea6,
+    bumpMap: boucleBumpTex,
+    bumpScale: 0.018,
+    roughness: 0.88,
+    metalness: 0,
+  });
+  const boucleCreamMat = new T.MeshStandardMaterial({
+    color: 0xf2ece0,
+    bumpMap: boucleBumpTex,
+    bumpScale: 0.018,
+    roughness: 0.88,
+    metalness: 0,
+  });
+  const circleRugMat = new T.MeshStandardMaterial({
+    map: circleRugTex,
+    transparent: true,
+    roughness: 0.92,
+    metalness: 0,
+  });
+  const playMatMat = new T.MeshStandardMaterial({
+    map: playMatTex,
+    roughness: 0.88,
+    metalness: 0,
+  });
   const notebookPaper = new T.MeshStandardMaterial({ map: paper, color: 0xfefcf6, roughness: 0.94 });
-  const daylight = new T.MeshBasicMaterial({ map: gardenTextures.afternoon, toneMapped: false, side: T.DoubleSide });
   const glass = new T.MeshPhysicalMaterial({
     color: 0xdff0f4,
     transparent: true,
@@ -333,38 +458,156 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     side: T.DoubleSide,
     toneMapped: false,
   });
+  const archiveLinenTex = archiveLinenGrain();
+  const archiveLinenMat = new T.MeshStandardMaterial({
+    map: archiveLinenTex,
+    roughness: 0.90,
+    metalness: 0.0,
+  });
+
   const lampGlow = new T.MeshStandardMaterial({
-    color: 0xfff8e8,
-    emissive: 0xffe2b0,
-    emissiveIntensity: 0.72,
+    color: 0xfffaf0,
+    emissive: 0xfff2dd,
+    emissiveIntensity: 1.28,
     roughness: 0.85,
   });
-  const coveGlow = new T.MeshStandardMaterial({
-    color: 0xfff4dc,
-    emissive: 0xffdfa3,
-    emissiveIntensity: 0.85,
-    roughness: 0.9,
+  const coveCanvas = document.createElement("canvas");
+  coveCanvas.width = coveCanvas.height = 256;
+  const coveContext = coveCanvas.getContext("2d")!;
+  const spill = coveContext.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const distance = Math.min(Math.min(x, 255 - x) * fullWidth, Math.min(y, 255 - y) * fullDepth) / 255;
+    const offset = (y * 256 + x) * 4;
+    spill.data[offset] = 255;
+    spill.data[offset + 1] = 226;
+    spill.data[offset + 2] = 187;
+    const fadeIn = T.MathUtils.smoothstep(distance, 0, 0.19);
+    spill.data[offset + 3] = Math.round(182 * fadeIn * Math.exp(-2.0 * distance));
+  }
+  coveContext.putImageData(spill, 0, 0);
+  const coveTex = new T.CanvasTexture(coveCanvas);
+  coveTex.colorSpace = T.SRGBColorSpace;
+  const coveWash = new T.MeshBasicMaterial({
+    map: coveTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.72,
+    blending: T.AdditiveBlending,
   });
+  // True 2900K crisp creamy warm-white architectural LED strip (zero orange/honey-amber yellow!)
   const archiveLedGlow = new T.MeshStandardMaterial({
-    color: 0xfff0d4,
-    emissive: 0xffd896,
-    emissiveIntensity: 1.45,
-    roughness: 0.65,
+    color: 0xfff9ee,
+    emissive: 0xffeccf,
+    emissiveIntensity: 1.75,
+    roughness: 0.45,
+  });
+  // Subtle recessed architectural wood-shadow reveal channel
+  const ledChannelMat = new T.MeshStandardMaterial({
+    color: 0x9b8871,
+    roughness: 0.76,
+    metalness: 0.12,
   });
   const amberOrbMat = new T.MeshStandardMaterial({
-    color: 0xfff3db,
-    emissive: 0xffd996,
-    emissiveIntensity: 1.25,
+    color: 0xfff8ec,
+    emissive: 0xffeece,
+    emissiveIntensity: 1.32,
     roughness: 0.28,
     metalness: 0.04,
   });
-  const ceilingFinish = new T.MeshStandardMaterial({ color: 0xf7f3eb, roughness: 0.92, metalness: 0 });
-  const compassHaloMat = new T.MeshBasicMaterial({
-    color: 0xffdda3,
+  const ceilingFinish = new T.MeshStandardMaterial({ color: 0xfbf9f4, roughness: 0.90, metalness: 0 });
+
+  // Pure 2900K Soft Creamy Warm-White Grazing Falloff (matching approved Archive Room 2900K render — zero muddy yellow/amber!)
+  const ledWashCanvas = document.createElement("canvas");
+  ledWashCanvas.width = 16;
+  ledWashCanvas.height = 128;
+  const ledWashCtx = ledWashCanvas.getContext("2d")!;
+  const ledGrad = ledWashCtx.createLinearGradient(0, 0, 0, 128);
+  ledGrad.addColorStop(0.0, "rgba(255, 248, 232, 0.76)");
+  ledGrad.addColorStop(0.14, "rgba(255, 245, 224, 0.44)");
+  ledGrad.addColorStop(0.42, "rgba(255, 242, 218, 0.16)");
+  ledGrad.addColorStop(0.75, "rgba(255, 240, 214, 0.03)");
+  ledGrad.addColorStop(1.0, "rgba(255, 240, 214, 0.0)");
+  ledWashCtx.fillStyle = ledGrad;
+  ledWashCtx.fillRect(0, 0, 16, 128);
+  const ledWashTex = new T.CanvasTexture(ledWashCanvas);
+  ledWashTex.colorSpace = T.SRGBColorSpace;
+  const ledWashMat = new T.MeshBasicMaterial({
+    map: ledWashTex,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.80,
     depthWrite: false,
+    side: T.DoubleSide,
+    blending: T.NormalBlending,
   });
+
+  // Subtle neutral-warm lower compartment ambient shadow vignette so upper 2900K LED halo pops realistically
+  const shelfShadeCanvas = document.createElement("canvas");
+  shelfShadeCanvas.width = 16;
+  shelfShadeCanvas.height = 64;
+  const shelfShadeCtx = shelfShadeCanvas.getContext("2d")!;
+  const shadeGrad = shelfShadeCtx.createLinearGradient(0, 0, 0, 64);
+  shadeGrad.addColorStop(0.0, "rgba(64, 54, 42, 0.0)");
+  shadeGrad.addColorStop(0.58, "rgba(64, 54, 42, 0.08)");
+  shadeGrad.addColorStop(1.0, "rgba(54, 44, 34, 0.22)");
+  shelfShadeCtx.fillStyle = shadeGrad;
+  shelfShadeCtx.fillRect(0, 0, 16, 64);
+  const shelfShadeTex = new T.CanvasTexture(shelfShadeCanvas);
+  shelfShadeTex.colorSpace = T.SRGBColorSpace;
+  const shelfShadeMat = new T.MeshBasicMaterial({
+    map: shelfShadeTex,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    side: T.DoubleSide,
+  });
+
+  // Pure 2900K creamy-white radial soft architectural halo (zero orange/yellow tint!)
+  const haloCanvas = document.createElement("canvas");
+  haloCanvas.width = 128;
+  haloCanvas.height = 128;
+  const haloCtx = haloCanvas.getContext("2d")!;
+  const haloGrad = haloCtx.createRadialGradient(64, 64, 24, 64, 64, 64);
+  haloGrad.addColorStop(0.0, "rgba(255, 247, 230, 0.34)");
+  haloGrad.addColorStop(0.55, "rgba(255, 243, 222, 0.12)");
+  haloGrad.addColorStop(1.0, "rgba(255, 243, 222, 0.0)");
+  haloCtx.fillStyle = haloGrad;
+  haloCtx.fillRect(0, 0, 128, 128);
+  const haloTex = new T.CanvasTexture(haloCanvas);
+  haloTex.colorSpace = T.SRGBColorSpace;
+  const ledHaloMat = new T.MeshBasicMaterial({
+    map: haloTex,
+    transparent: true,
+    opacity: 0.54,
+    depthWrite: false,
+    side: T.DoubleSide,
+    blending: T.NormalBlending,
+  });
+  const compassHaloMat = new T.MeshBasicMaterial({
+    map: haloTex,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+    side: T.DoubleSide,
+    blending: T.NormalBlending,
+  });
+
+  function addLedWash(
+    parent: T.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    opts: { flipY?: boolean; rotY?: number } = {},
+  ) {
+    const wash = new T.Mesh(plane, ledWashMat);
+    wash.position.set(x, y, z);
+    wash.scale.set(w, opts.flipY ? -h : h, 1);
+    if (opts.rotY) wash.rotation.y = opts.rotY;
+    wash.raycast = () => {};
+    parent.add(wash);
+    return wash;
+  }
 
   // Soft floor contact shadows
   const shadowCanvas = document.createElement("canvas");
@@ -444,6 +687,89 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     sunPatches.push(patch);
   }
 
+  // Soft angled volumetric-feel afternoon sunbeams streaming from the south arched windows!
+  const sunBeamMat = new T.MeshBasicMaterial({
+    map: sunbeamTex,
+    color: 0xfff0cc,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    side: T.DoubleSide,
+  });
+  for (const [bx, bw] of [
+    [-3.45, 2.1],
+    [-1.45, 1.8],
+    [2.15, 2.2],
+  ] as const) {
+    const beam = new T.Mesh(plane, sunBeamMat);
+    beam.position.set(bx, 1.65, 5.15);
+    beam.rotation.set(-0.56, -0.14, 0.08);
+    beam.scale.set(bw, 3.6, 1);
+    beam.renderOrder = 2;
+    scene.add(beam);
+  }
+
+  // Signature classroom.jpg centerpiece: large circular cream rug beneath the indoor physical-play zone!
+  const circleRug = new T.Mesh(new T.CircleGeometry(1.58, 64), circleRugMat);
+  circleRug.rotation.x = -Math.PI / 2;
+  circleRug.position.set(-0.25, 0.014, 4.95);
+  circleRug.receiveShadow = true;
+  scene.add(circleRug);
+
+  // Soft checkered cream-and-oatmeal cushioned play mat beneath the right felt wave wall (from classroom.jpg!)
+  const playMat = new T.Mesh(new T.BoxGeometry(2.15, 0.024, 4.65), playMatMat);
+  playMat.position.set(room.right - 1.16, 0.012, 2.25);
+  playMat.receiveShadow = true;
+  scene.add(playMat);
+
+  // Cozy canvas reading teepee tent in the sunlit front-right arched window corner (from classroom.jpg!)
+  const teepee = new T.Group();
+  teepee.position.set(5.36, 0.024, 4.48);
+  teepee.rotation.y = -2.28;
+  scene.add(teepee);
+  shadow(teepee, 0, 0, 1.35, 1.35);
+  const teepeeProc = new T.Group();
+  teepee.add(teepeeProc);
+  const tentCone = cylinder(teepeeProc, 0, 0.72, 0, 0.06, 0.56, 1.44, 0xf5f0e4, 6, 0.86);
+  tentCone.castShadow = true;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + 0.4;
+    const pole = cylinder(teepeeProc, Math.cos(a) * 0.24, 0.84, Math.sin(a) * 0.24, 0.014, 0.018, 1.72, 0xd8be96, 8, 0.52);
+    pole.rotation.z = Math.cos(a) * 0.28;
+    pole.rotation.x = -Math.sin(a) * 0.28;
+  }
+  mountGlbSlot("teepee_tent", teepee, {
+    targetHeight: 1.56,
+    targetWidth: 1.24,
+    placeholders: [teepeeProc],
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+  block(5.36, 4.48, 1.15, 1.15);
+
+  // Sleek white upright kindergarten piano along the rear felt wave wall (from classroom.jpg!)
+  const pianoGroup = new T.Group();
+  pianoGroup.position.set(5.86, 0, -2.55);
+  pianoGroup.rotation.y = -Math.PI / 2;
+  scene.add(pianoGroup);
+  shadow(pianoGroup, 0, 0, 1.35, 0.78);
+  const pianoProc = new T.Group();
+  pianoGroup.add(pianoProc);
+  box(pianoProc, 0, 0.50, -0.06, 1.22, 1.00, 0.36, 0xf7f5ef, 0.018, 0.34).castShadow = true;
+  box(pianoProc, 0, 0.66, 0.14, 1.18, 0.08, 0.22, 0xf7f5ef, 0.012, 0.34);
+  box(pianoProc, 0, 0.71, 0.16, 1.06, 0.018, 0.14, 0x26292b, 0.004, 0.42);
+  box(pianoProc, 0, 0.42, 0.46, 0.62, 0.05, 0.28, 0xf7f5ef, 0.012, 0.36);
+  mountGlbSlot("piano", pianoGroup, {
+    targetHeight: 1.04,
+    targetWidth: 1.28,
+    yawOffset: -Math.PI / 2,
+    placeholders: [pianoProc],
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+  block(5.86, -2.55, 0.68, 1.32);
+
   // Interactive Tap-to-Walk floor ripple ring
   const walkRingMat = new T.MeshBasicMaterial({
     color: 0x3b7a57,
@@ -497,11 +823,11 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
 
   // Left wall stays in cutawayWalls (hidden in diorama cutaway); Right & Back walls stay ALWAYS visible in diorama + first-person!
   wallRun(cutawayWalls, room.back, room.front, room.left, false, wallHeight, cream);
-  wallRun(cutawayDetails, room.back, room.front, room.left, false, 0.24, 0xd8ccb8);
-  wallRun(cutawayWalls, room.back + 0.12, room.front - 0.12, room.left * 0.982, false, 0.14, 0xc3a88b);
+  wallRun(cutawayDetails, room.back, room.front, room.left, false, 0.24, 0xe5dac8);
+  wallRun(cutawayWalls, room.back + 0.12, room.front - 0.12, room.left * 0.982, false, 0.14, 0xdcc5a4);
 
   wallRun(scene, room.back, room.front, room.right, false, wallHeight, cream);
-  wallRun(scene, room.back + 0.12, room.front - 0.12, room.right * 0.982, false, 0.14, 0xc3a88b);
+  wallRun(scene, room.back + 0.12, room.front - 0.12, room.right * 0.982, false, 0.14, 0xdcc5a4);
 
   const backWalls = [
     [room.left, entries[0][0]],
@@ -515,26 +841,26 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     const width = b - a;
     const x = (a + b) / 2;
     wallRun(scene, a, b, room.back, true, wallHeight - 2.52, cream, 2.52);
-    // Warm arched oak classroom doors (matching style-reference.png!)
-    for (const edge of [a, b]) box(scene, edge, 1.26, room.back, 0.085, 2.52, 0.26, wood, 0.012, 0.5);
-    box(scene, x, 2.48, room.back, width + 0.10, 0.105, 0.26, wood, 0.014, 0.5);
-    box(scene, x, 1.24, room.back + 0.02, width - 0.06, 2.42, 0.06, 0xdbc19e, 0.02, 0.54);
+    // Light pale natural birch classroom doors with warm frosted glass panels (matching approved render!)
+    for (const edge of [a, b]) box(scene, edge, 1.26, room.back, 0.085, 2.52, 0.26, 0xdac09c, 0.012, 0.48);
+    box(scene, x, 2.48, room.back, width + 0.10, 0.105, 0.26, 0xdac09c, 0.014, 0.48);
+    box(scene, x, 1.24, room.back + 0.02, width - 0.06, 2.42, 0.06, 0xe8d5b8, 0.02, 0.52);
     for (const side of [-0.34, 0.34]) {
-      box(scene, x + side, 1.38, room.back + 0.055, 0.42, 1.56, 0.018, 0xf2f4f0, 0.04, 0.25);
+      box(scene, x + side, 1.38, room.back + 0.055, 0.42, 1.56, 0.018, 0xf8f6f0, 0.04, 0.22);
     }
-    box(scene, x, 0.019, room.back + 0.05, width, 0.018, 0.32, 0xc9beae, 0.008);
-    const hall = box(outside, x, 1.70, room.back - 0.82, width + 0.35, 3.4, 0.16, 0xeee8dc, 0.024);
+    box(scene, x, 0.019, room.back + 0.05, width, 0.018, 0.32, 0xdfd3c0, 0.008);
+    const hall = box(outside, x, 1.70, room.back - 0.82, width + 0.35, 3.4, 0.16, 0xf5f0e6, 0.024);
     hall.receiveShadow = true;
     for (const edge of [a - 0.15, b + 0.15]) box(outside, edge, 1.70, room.back - 0.43, 0.16, 3.4, 0.87, cream, 0.018);
-    box(outside, x, -0.065, room.back - 0.45, width + 0.33, 0.125, 1.03, 0xd4cbbd, 0.015);
+    box(outside, x, -0.065, room.back - 0.45, width + 0.33, 0.125, 1.03, 0xe3dacb, 0.015);
     box(outside, x, 3.37, room.back - 0.43, width + 0.38, 0.11, 0.90, cream, 0.018);
   }
 
   // =========================================================================
-  // HARMONIZED SUNLIT NORDIC OAK & TRAVERTINE ARCHIVE GALLERY (暖木光影成长画廊 · 落地超白玻璃 + 竖木格栅 + 香槟黄铜)
+  // HARMONIZED SUNLIT NORDIC OAK & TRAVERTINE ARCHIVE GALLERY (暖木光影幼儿档案室)
   // =========================================================================
-  const archiveFrame = 0xa38564; // Warm champagne-taupe smoked oak mullions harmonizing seamlessly with Direction A!
-  const brassAccent = 0xd2b174; // Satin champagne brushed brass accents
+  const archiveFrame = 0xc4a882; // Sunlit pale champagne-birch mullions matching window & door woodwork!
+  const brassAccent = 0xd6b77d; // Satin champagne brushed brass accents
   const archiveWidth = utility.right - utility.left;
   const archiveCenterX = (utility.left + utility.right) / 2;
   const doorway = (utility.doorLeft + utility.doorRight) / 2;
@@ -544,24 +870,54 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   archiveFloor.material = walnutFloorFinish;
   archiveFloor.receiveShadow = true;
 
-  // Warm oatmeal-travertine gallery backdrop + refined vertical fluted honey-oak wainscoting slats!
-  box(scene, archiveCenterX, 1.85, room.back + 0.12, archiveWidth - 0.14, 3.68, 0.08, 0xeee6d9, 0.01, 0.86).receiveShadow = true;
-  box(scene, utility.left + 0.11, 1.85, -5.60, 0.08, 3.68, 2.72, 0xf1eadc, 0.01, 0.86);
-  box(scene, utility.right - 0.11, 1.85, -5.60, 0.08, 3.68, 2.72, 0xf1eadc, 0.01, 0.86);
-  // Subtle vertical fluted natural-oak acoustic slats lining both side walls & central gallery niche
+  // Warm oatmeal-taupe gallery backdrop + full-height vertical fluted oak slat columns between ALL 4 bays (matching approved 2900K render!)
+  box(scene, archiveCenterX, 1.85, room.back + 0.12, archiveWidth - 0.14, 3.68, 0.08, 0xd8cab6, 0.01, 0.88).receiveShadow = true;
+  box(scene, utility.left + 0.11, 1.85, -5.60, 0.08, 3.68, 2.72, 0xeae4da, 0.01, 0.88);
+  box(scene, utility.right - 0.11, 1.85, -5.60, 0.08, 3.68, 2.72, 0xeae4da, 0.01, 0.88);
+  // Subtle vertical fluted natural-oak acoustic slats lining both side walls
   for (let sz = -6.78; sz <= -4.44; sz += 0.14) {
-    box(scene, utility.left + 0.165, 1.68, sz, 0.026, 3.12, 0.052, 0xd8ba92, 0.006, 0.48);
-    box(scene, utility.right - 0.165, 1.68, sz, 0.026, 3.12, 0.052, 0xd8ba92, 0.006, 0.48);
+    box(scene, utility.left + 0.165, 1.72, sz, 0.026, 3.28, 0.052, 0xd4b996, 0.006, 0.48);
+    box(scene, utility.right - 0.165, 1.72, sz, 0.026, 3.28, 0.052, 0xd4b996, 0.006, 0.48);
   }
-  for (let sx = 0.32; sx <= 0.82; sx += 0.10) {
-    box(scene, sx, 1.66, room.back + 0.175, 0.042, 3.04, 0.028, 0xd7b990, 0.006, 0.48);
+  // 5 Full-height vertical fluted pale-birch slat columns framing the 4 museum archive bays (exact 1:1 layout from approved 2900K render!)
+  for (const colCenterX of [-3.08, -1.20, 0.68, 2.56, 4.33]) {
+    const slatCount = colCenterX === 4.33 || colCenterX === -3.08 ? 3 : 5;
+    const spanW = slatCount === 5 ? 0.24 : 0.14;
+    // Recessed shadow backing strip behind the vertical oak flutes
+    box(scene, colCenterX, 1.70, -6.54, spanW + 0.04, 3.38, 0.24, 0xa89278, 0.004, 0.72);
+    for (let s = 0; s < slatCount; s++) {
+      const ox = -spanW / 2 + (spanW * s) / (slatCount - 1);
+      box(scene, colCenterX + ox, 1.70, -6.43, 0.028, 3.38, 0.055, 0xd8be9a, 0.005, 0.46).castShadow = true;
+    }
   }
-  // Soft woven oatmeal gallery runner rug with delicate sage border trim
-  box(scene, archiveCenterX, 0.032, -5.22, 4.45, 0.012, 1.48, 0xeae2d3, 0.01, 0.94);
-  box(scene, archiveCenterX, 0.034, -5.22, 4.22, 0.010, 1.28, 0xf2ece0, 0.008, 0.94);
-  // Warm 3000K ceiling cove wash strips inside the sunlit Archive Gallery
-  box(scene, archiveCenterX, 3.46, -6.82, archiveWidth - 0.32, 0.04, 0.06, 0xffe9c2).material = archiveLedGlow;
-  box(scene, archiveCenterX, 3.46, -4.35, archiveWidth - 0.32, 0.036, 0.05, 0xffe9c2).material = archiveLedGlow;
+  // Soft woven oatmeal gallery runner rug with delicate border trim
+  box(scene, archiveCenterX, 0.032, -5.22, 4.85, 0.012, 1.48, 0xddd3c2, 0.01, 0.94);
+  box(scene, archiveCenterX, 0.034, -5.22, 4.62, 0.010, 1.28, 0xe7dfd1, 0.008, 0.94);
+  // Crisp 2900K creamy warm-white recessed ceiling perimeter cove inside Archive Gallery (exact match to approved render!)
+  box(scene, archiveCenterX, 3.49, -6.46, archiveWidth - 0.24, 0.020, 0.042, 0x9b8871).material = ledChannelMat;
+  box(scene, archiveCenterX, 3.475, -6.44, archiveWidth - 0.26, 0.022, 0.036, 0xfff9ee).material = archiveLedGlow;
+  addLedWash(scene, archiveCenterX, 3.24, -6.42, archiveWidth - 0.28, 0.42);
+  box(scene, archiveCenterX, 3.475, -4.35, archiveWidth - 0.26, 0.022, 0.036, 0xfff9ee).material = archiveLedGlow;
+  box(scene, utility.left + 0.20, 3.475, -5.42, 0.032, 0.020, 2.18, 0xfff9ee).material = archiveLedGlow;
+  box(scene, utility.right - 0.20, 3.475, -5.42, 0.032, 0.020, 2.18, 0xfff9ee).material = archiveLedGlow;
+  // Crisp 2900K ceiling-edge concealed shadow-reveal LED cove running around the classroom perimeter
+  box(scene, 0, 3.455, room.back + 0.155, fullWidth - 0.44, 0.014, 0.024, 0x9b8871).material = ledChannelMat;
+  box(scene, 0, 3.438, room.back + 0.165, fullWidth - 0.46, 0.016, 0.022, 0xfff9ee).material = archiveLedGlow;
+  addLedWash(scene, -4.75, 3.20, room.back + 0.17, 2.8, 0.38);
+  addLedWash(scene, 5.15, 3.20, room.back + 0.17, 2.1, 0.38);
+  box(scene, room.right - 0.125, 3.455, 0, 0.024, 0.014, fullDepth - 0.46, 0x9b8871).material = ledChannelMat;
+  box(scene, room.right - 0.135, 3.438, 0, 0.022, 0.016, fullDepth - 0.48, 0xfff9ee).material = archiveLedGlow;
+  addLedWash(scene, room.right - 0.142, 3.20, 0, fullDepth - 0.56, 0.38, { rotY: -Math.PI / 2 });
+  box(cutawayWalls, room.left + 0.125, 3.455, 0, 0.024, 0.014, fullDepth - 0.46, 0x9b8871).material = ledChannelMat;
+  box(cutawayWalls, room.left + 0.135, 3.438, 0, 0.022, 0.016, fullDepth - 0.48, 0xfff9ee).material = archiveLedGlow;
+  addLedWash(cutawayWalls, room.left + 0.142, 3.20, 0, fullDepth - 0.56, 0.38, { rotY: Math.PI / 2 });
+  // Cozy warm reading tent interior glow halo (soft floor bounce only, zero floating cap above poles!)
+  const tentHalo = new T.Mesh(plane, ledHaloMat);
+  tentHalo.position.set(5.36, 0.04, 4.48);
+  tentHalo.rotation.x = -Math.PI / 2;
+  tentHalo.scale.set(1.55, 1.55, 1);
+  tentHalo.raycast = () => {};
+  scene.add(tentHalo);
 
   function fullGlassWall(a: number, b: number, at: number, alongX: boolean, isDoor = false) {
     const group = new T.Group();
@@ -633,18 +989,21 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     orb.material = amberOrbMat;
   }
 
-  // Two wide arched floor-to-ceiling windows (real classroom signature)
-  const sill = 0.09;
-  const glassHeight = 3.20;
-  const frameColor = 0x4d433a;
-  function windowBank(left: number, right: number, radius: number) {
+  // =========================================================================
+  // IMAGE-1 UNIFIED OPEN FOLDED ARCHED GLASS TERRACE DOORS + SUNLIT TIMBER DECK & OUTDOOR SPORTS COURTYARD!
+  // =========================================================================
+  const sill = 0.06;
+  const glassHeight = 3.24;
+  const frameColor = 0xdac09c;
+
+  // Wide-open folded pale-birch arched glass terrace portal (z = room.front = 7.0) connecting seamlessly to outdoor deck!
+  function openTerracePortal(left: number, right: number, radius: number) {
     const width = right - left;
     const frame = new T.Group();
     frame.position.set((left + right) / 2, sill, room.front);
     frame.rotation.y = Math.PI;
     cutawayWalls.add(frame);
     const edge = width / 2;
-    const aperture = roundTop(width, glassHeight, radius);
     const surround = new T.Shape();
     surround.moveTo(-edge, glassHeight - radius);
     surround.quadraticCurveTo(-edge, glassHeight, -edge + radius, glassHeight);
@@ -656,134 +1015,110 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     const header = mesh(new T.ExtrudeGeometry(surround, { depth: wallThickness, bevelEnabled: false }), cream, frame, 0, 0, -wallThickness / 2, 0.90);
     header.receiveShadow = true;
     header.castShadow = true;
-    const panel = new T.Mesh(new T.ShapeGeometry(aperture, 20), glass);
-    panel.position.z = 0.014;
-    frame.add(panel);
-    const segments = aperture.getPoints(18);
-    for (let i = 1; i < segments.length; i++) {
-      const a = segments[i - 1];
-      const b = segments[i];
-      const line = box(frame, (a.x + b.x) / 2, (a.y + b.y) / 2, 0.059, a.distanceTo(b) + 0.013, 0.064, 0.11, frameColor, 0.012, 0.38, 0.45);
-      line.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
-      line.castShadow = true;
-    }
-    const paneCount = Math.max(1, Math.round(width / 1.08));
-    for (let pane = 1; pane < paneCount; pane++) {
-      const x = (pane / paneCount - 0.5) * width;
-      box(frame, x, glassHeight / 2, 0.057, 0.058, glassHeight, 0.095, frameColor, 0.01, 0.38, 0.45).castShadow = true;
-    }
-    for (const y of [0.45, 2.56]) {
-      box(frame, 0, y, 0.057, width, 0.052, 0.095, frameColor, 0.01, 0.38, 0.45).castShadow = true;
-    }
-    for (let pane = 0; pane < paneCount; pane++) {
-      const x = ((pane + 0.5) / paneCount - 0.5) * width;
-      const gleam = new T.Mesh(plane, glassGlint);
-      gleam.position.set(x - (width / paneCount) * 0.24, 1.67, 0.026);
-      gleam.scale.set(0.015, 1.48, 1);
-      frame.add(gleam);
-    }
-    box(frame, 0, -0.045, 0.032, width, 0.088, 0.23, 0xb89c7c, 0.014, 0.5);
-    if (radius > 0.1) {
-      for (const side of [-1, 1]) {
-        for (let fold = 0; fold < 4; fold++) {
-          const x = side * (edge - 0.03 - fold * 0.026);
-          const fabric = box(
-            frame,
-            x,
-            1.48,
-            0.15 + Math.sin(fold) * 0.024,
-            0.042,
-            2.90,
-            0.092,
-            fold % 2 ? 0xf3eee4 : 0xe5dfd2,
-            0.016,
-            0.94,
-          );
-          fabric.rotation.z = side * 0.02;
+    const trimWidth = 0.068;
+    const arch = new T.Shape();
+    arch.moveTo(-edge - trimWidth, 0);
+    arch.lineTo(-edge - trimWidth, glassHeight - radius);
+    arch.quadraticCurveTo(-edge - trimWidth, glassHeight + trimWidth, -edge + radius, glassHeight + trimWidth);
+    arch.lineTo(edge - radius, glassHeight + trimWidth);
+    arch.quadraticCurveTo(edge + trimWidth, glassHeight + trimWidth, edge + trimWidth, glassHeight - radius);
+    arch.lineTo(edge + trimWidth, 0);
+    arch.lineTo(edge, 0);
+    arch.lineTo(edge, glassHeight - radius);
+    arch.quadraticCurveTo(edge, glassHeight, edge - radius, glassHeight);
+    arch.lineTo(-edge + radius, glassHeight);
+    arch.quadraticCurveTo(-edge, glassHeight, -edge, glassHeight - radius);
+    arch.lineTo(-edge, 0);
+    arch.closePath();
+    const casing = mesh(new T.ExtrudeGeometry(arch, {
+      depth: 0.14, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 2, curveSegments: 18,
+    }), frameColor, frame, 0, 0, -0.022, 0.54);
+    casing.material = woodFinish;
+    casing.castShadow = true;
+    box(frame, 0, glassHeight - radius - 0.008, 0.015, width - 0.03, 0.068, 0.10, frameColor, 0.01).material = woodFinish;
+    const transom = new T.Mesh(new T.ShapeGeometry(roundTop(width - 0.10, radius - 0.015, radius - 0.035)), glass);
+    transom.position.set(0, glassHeight - radius + 0.018, -0.012);
+    frame.add(transom);
+
+    const leafWidth = (width - 0.16) / 6;
+    const leafHeight = glassHeight - radius - 0.060;
+    const stileWidth = 0.057;
+    for (const side of [-1, 1]) {
+      for (let leaf = 0; leaf < 3; leaf++) {
+        const panelWrap = new T.Group();
+        panelWrap.position.set(side * (edge - 0.115 - leaf * 0.11), leafHeight / 2, -0.32 - leaf * 0.075);
+        panelWrap.rotation.y = side * (leaf % 2 === 0 ? 1.34 : -1.34);
+        frame.add(panelWrap);
+        for (const x of [-1, 1]) {
+          const stile = box(panelWrap, x * (leafWidth - stileWidth) / 2, 0, 0, stileWidth, leafHeight, 0.061, frameColor, 0.009);
+          stile.material = woodFinish;
+          stile.castShadow = true;
+        }
+        for (const y of [-1, 1]) {
+          box(panelWrap, 0, y * (leafHeight - stileWidth) / 2, 0, leafWidth, stileWidth, 0.061, frameColor, 0.009).material = woodFinish;
+        }
+        const leafGlass = new T.Mesh(plane, glass);
+        leafGlass.scale.set(leafWidth - 2 * stileWidth, leafHeight - 2 * stileWidth, 1);
+        panelWrap.add(leafGlass);
+        for (const height of [-0.94, 0.08, 0.92]) {
+          cylinder(panelWrap, side * leafWidth / 2, height, 0.028, 0.012, 0.012, 0.09, 0xab9986, 12, 0.42, 0.48);
+        }
+        if (leaf === 2) {
+          const handleX = -side * (leafWidth / 2 - 0.056);
+          const pull = box(panelWrap, handleX, -0.29, 0.052, 0.028, 0.16, 0.034, 0xb19a7b, 0.007, 0.43, 0.42);
+          const handleMount = new T.Group();
+          handleMount.position.set(handleX, -0.37, 0.048);
+          panelWrap.add(handleMount);
+          mountGlbSlot("prop_terrace_handle", handleMount, {
+            targetHeight: 0.16,
+            targetWidth: 0.065,
+            fits: ({ x, y, z }) => y > 0.145 && x <= 0.075 && z <= 0.075,
+            castShadow: false,
+            placeholders: [pull],
+            signal: glbAbort.signal,
+          });
         }
       }
     }
-    box(cutawayDetails, (left + right) / 2, 0.115, room.front, width, 0.11, 0.13, 0x99b2ad, 0.013);
+    // Flush brass-trimmed oak floor transition threshold (visible in Diorama + First-Person!)
+    box(scene, (left + right) / 2, 0.022, room.front, width + 0.06, 0.024, 0.24, 0xd8be96, 0.006, 0.46);
+    for (const z of [-0.07, -0.025, 0.04]) {
+      box(scene, (left + right) / 2, 0.034, room.front + z, width, 0.008, 0.010, 0xb6a389, 0.002, 0.42, 0.55);
+    }
   }
+
   let windowEnd = room.left;
   windows.forEach(([left, right]) => {
     wallRun(cutawayWalls, windowEnd, left, room.front, true, wallHeight, cream).castShadow = true;
-    wallRun(cutawayDetails, windowEnd, left, room.front, true, 0.32, 0xd2c4ad);
-    windowBank(left, right, 0.36);
+    wallRun(cutawayDetails, windowEnd, left, room.front, true, 0.32, 0xd8c9b0);
+    openTerracePortal(left, right, 0.38);
     windowEnd = right;
   });
   wallRun(cutawayWalls, windowEnd, room.right, room.front, true, wallHeight, cream).castShadow = true;
-  wallRun(cutawayDetails, windowEnd, room.right, room.front, true, 0.32, 0xd2c4ad);
+  wallRun(cutawayDetails, windowEnd, room.right, room.front, true, 0.32, 0xd8c9b0);
+  box(cutawayWalls, 0, 3.54, room.front + 0.72, fullWidth + 0.10, 0.18, 1.50, 0xf5f0e7, 0.018).material = ceilingFinish;
+  for (const x of [-4.35, -1.95, 1.15, 3.60, 5.25]) {
+    cylinder(cutawayWalls, x, 3.438, room.front + 0.76, 0.104, 0.104, 0.026, 0xd4c8b6, 22, 0.64);
+    cylinder(cutawayWalls, x, 3.420, room.front + 0.76, 0.088, 0.088, 0.013, 0xfff9ec, 22).material = lampGlow;
+  }
 
-  // Serene Nordic courtyard outside the windows
-  const gardenFinishes = new Map<number, T.MeshStandardMaterial>();
-  function gardenFinish(color: number) {
-    if (!gardenFinishes.has(color)) {
-      gardenFinishes.set(
-        color,
-        new T.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.24, roughness: 0.90 }),
-      );
-    }
-    return gardenFinishes.get(color)!;
-  }
-  const lawn = box(outside, 0, -0.15, 12.8, 36, 0.24, 12.0, 0x97b484, 0.04);
-  lawn.material = gardenFinish(0x97b484);
-  lawn.receiveShadow = true;
-  const patio = box(outside, 0, -0.072, 7.98, 16, 0.115, 2.05, 0xe7dfd0, 0.026);
-  patio.material = gardenFinish(0xe7dfd0);
-  patio.receiveShadow = true;
-  for (let x = -7.5; x < 8; x += 1.25) box(outside, x, -0.013, 7.98, 0.018, 0.006, 2.0, 0xc8beab);
-  for (let i = 0; i < 11; i++) {
-    const path = box(outside, -5.8 + i * 1.25, -0.025, 10.65 + Math.sin(i * 0.39) * 0.45, 1.28, 0.036, 0.82, 0xe4d9c2, 0.04);
-    path.rotation.y = -0.1 * Math.cos(i * 0.39);
-  }
-  for (let x = -13; x <= 14; x += 0.92) box(outside, x, 0.56, 12.9, 0.036, 1.08, 0.04, 0x738474, 0.01, 0.5, 0.3);
-  for (const y of [0.22, 1.02]) box(outside, 0.5, y, 12.9, 27, 0.06, 0.055, 0x738474, 0.01, 0.5, 0.3);
-
-  for (const [x, z, scale] of [
-    [-7.2, 11.4, 1.06],
-    [-4.8, 10.4, 0.92],
-    [0.8, 11.8, 0.90],
-    [5.6, 10.9, 1.05],
-    [10.2, 12.0, 0.98],
-  ]) {
-    const tree = new T.Group();
-    tree.position.set(x, -0.03, z);
-    tree.scale.setScalar(scale);
-    outside.add(tree);
-    const trunk = cylinder(tree, 0, 1.32, 0, 0.082, 0.145, 2.65, 0x877b67, 13, 0.88);
-    trunk.rotation.z = -0.07;
-    for (const side of [-1, 1]) {
-      const branch = cylinder(tree, side * 0.22, 1.95, 0.01, 0.032, 0.066, 1.1, 0x8e806b, 9, 0.88);
-      branch.rotation.z = -side * 0.5;
-    }
-    for (let i = 0; i < 11; i++) {
-      const a = i * 2.4;
-      const color = [0x9eb587, 0x84a277, 0xb8c599, 0x91ad81, 0xa8be91][i % 5];
-      const foliage = sphere(
-        tree,
-        Math.cos(a) * (0.78 + (i % 3) * 0.13),
-        2.85 + (i % 4) * 0.35,
-        Math.sin(a) * 0.70,
-        0.58 + (i % 3) * 0.18,
-        0.44 + (i % 3) * 0.06,
-        0.52 + (i % 4) * 0.07,
-        color,
-      );
-      foliage.material = gardenFinish(color);
-    }
-  }
-  const distantGarden = new T.Mesh(new T.PlaneGeometry(54, 10.5), daylight);
-  distantGarden.position.set(0, 4.18, 18.3);
-  outside.add(distantGarden);
-  const sideGarden = new T.Mesh(new T.PlaneGeometry(23, 10.5), daylight);
-  sideGarden.position.set(17, 4.18, 13);
-  sideGarden.rotation.y = Math.PI / 2;
-  outside.add(sideGarden);
-  const leftGarden = new T.Mesh(new T.PlaneGeometry(23, 10.5), daylight);
-  leftGarden.position.set(-17, 4.18, 13);
-  leftGarden.rotation.y = -Math.PI / 2;
-  outside.add(leftGarden);
+  const verandaFinish = woodFinish.clone();
+  verandaFinish.color.set(0xe0c4a0);
+  verandaFinish.roughness = 0.78;
+  verandaFinish.roughnessMap = null;
+  verandaFinish.envMapIntensity = 0.42;
+  verandaFinish.metalness = 0;
+  const playground = buildPlayground(scene, {
+    ground: lawnGrassTex, timber: verandaFinish, signal: glbAbort.signal, onMounted: markShadowDirty,
+  });
+  const garden = buildGarden(outside, scene, {
+    width: 26.0, grass: gardenGrassTex, wood: verandaFinish, signal: glbAbort.signal,
+  });
+  block(0.9, 9.25, 1.78, 1.64);
+  block(6.65, 10.95, 2.3, 1.85);
+  block(-2.94, 12.94, 2.33, 2.03);
+  block(6.74, 12.70, 4.05, 1.02);
+  block(-11.02, 13.23, 2.31, 1.40);
 
   // =========================================================================
   // FULL-WALL CONTINUOUS RIGHT WAVE FELT WALL (100% 连续无断层大波浪毛毡墙 — 从后门转角贯通至前落地窗!)
@@ -828,28 +1163,31 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   themeWall.add(corkPanel);
   dataTargets.set(corkPanel, { kind: "place", id: "felt", wall: "right" });
 
-  // Continuous pale-oak curved wood trim hugging the 3D sculpted wave contour unbroken across ALL 13.86m
+  // Continuous pale-oak curved wood trim + recessed bronze shadow groove + razor-thin 2700K amber LED contour (zero wall whiteout!)
   const trimPoints = wave.getPoints(108).filter((p) => p.y > 0.25);
   for (let i = 1; i < trimPoints.length; i++) {
     const a = trimPoints[i - 1];
     const b = trimPoints[i];
-    const seg = box(
-      themeWall,
-      (a.x + b.x) / 2,
-      (a.y + b.y) / 2,
-      0.032,
-      a.distanceTo(b) + 0.02,
-      0.048,
-      0.052,
-      0xd5b386,
-      0.014,
-      0.44,
-    );
-    seg.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+    const len = a.distanceTo(b) + 0.02;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const seg = box(themeWall, mx, my, 0.036, len, 0.048, 0.052, 0xd4b184, 0.014, 0.44);
+    seg.rotation.z = ang;
+    // Recessed dark bronze reveal right behind the top wave molding so the amber LED reads crisply against plaster
+    const revealSeg = box(themeWall, mx, my + 0.020, 0.010, len, 0.018, 0.014, 0x765e46, 0.002, 0.7);
+    revealSeg.material = ledChannelMat;
+    revealSeg.rotation.z = ang;
+    const ledSeg = box(themeWall, mx, my + 0.025, 0.016, len, 0.0085, 0.009, 0xffd282, 0.001, 0.5);
+    ledSeg.material = archiveLedGlow;
+    ledSeg.rotation.z = ang;
   }
 
-  // Subtle architectural oak display ledge & gentle decorative linen clouds/pegs on the main felt wave
+  // Subtle architectural oak display ledge + recessed shadow channel & warm 2700K under-ledge grazing wash
   box(themeWall, -7.95, 0.62, 0.085, 4.65, 0.034, 0.095, 0xd8b88c, 0.01, 0.44).castShadow = true;
+  box(themeWall, -7.95, 0.602, 0.068, 4.58, 0.012, 0.022, 0x765e46).material = ledChannelMat;
+  box(themeWall, -7.95, 0.597, 0.072, 4.54, 0.008, 0.013, 0xffd282).material = archiveLedGlow;
+  addLedWash(themeWall, -7.95, 0.43, 0.049, 4.54, 0.30);
   for (const pegX of [-9.9, -9.2, -6.7, -6.0]) {
     cylinder(themeWall, pegX, 2.38, 0.058, 0.016, 0.016, 0.036, 0xd8b88c, 12, 0.44).rotation.x = Math.PI / 2;
   }
@@ -891,19 +1229,19 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     depthWrite: false,
   });
 
-  // Matching continuous wool-felt wave board on the LEFT classroom wall (visible in first-person, hidden cleanly with cutawayWalls in diorama!)
+  // Matching FULL FLOOR-STANDING continuous wool-felt wave board on the LEFT classroom wall (落地式毛毡板, flush onto baseboard y=0.14!)
   const leftThemeWall = new T.Group();
   leftThemeWall.position.set(room.left + 0.115, 0, 6.93);
   leftThemeWall.rotation.y = Math.PI / 2;
   cutawayWalls.add(leftThemeWall);
 
   const leftWave = new T.Shape();
-  leftWave.moveTo(0.42, 0.86);
-  leftWave.lineTo(13.44, 0.86);
-  leftWave.lineTo(13.44, 2.28);
-  leftWave.bezierCurveTo(12.2, 2.84, 10.6, 2.94, 9.2, 2.52);
-  leftWave.bezierCurveTo(7.9, 2.12, 6.3, 2.92, 4.7, 2.74);
-  leftWave.bezierCurveTo(3.1, 2.56, 1.6, 2.78, 0.42, 2.22);
+  leftWave.moveTo(0.0, 0.14);
+  leftWave.lineTo(13.86, 0.14);
+  leftWave.lineTo(13.86, 2.08);
+  leftWave.bezierCurveTo(12.65, 2.74, 11.15, 2.94, 9.55, 2.52);
+  leftWave.bezierCurveTo(8.15, 2.14, 6.45, 2.98, 4.75, 2.76);
+  leftWave.bezierCurveTo(3.05, 2.54, 1.45, 2.86, 0.0, 2.04);
   leftWave.closePath();
 
   const leftCorkFace = new T.ExtrudeGeometry(leftWave, {
@@ -912,11 +1250,11 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     bevelThickness: 0.012,
     bevelSize: 0.012,
     bevelSegments: 3,
-    curveSegments: 44,
+    curveSegments: 48,
   });
   const leftPosAttr = leftCorkFace.attributes.position;
   for (let i = 0; i < leftPosAttr.count; i++) {
-    leftCorkFace.attributes.uv.setXY(i, (leftPosAttr.getX(i) / 13.86) * 2.8, leftPosAttr.getY(i) / 3.0);
+    leftCorkFace.attributes.uv.setXY(i, (leftPosAttr.getX(i) / 13.86) * 2.8, leftPosAttr.getY(i) / 3.24);
   }
   const leftCorkPanel = new T.Mesh(leftCorkFace, corkFinish);
   leftCorkPanel.receiveShadow = true;
@@ -924,30 +1262,34 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   leftThemeWall.add(leftCorkPanel);
   dataTargets.set(leftCorkPanel, { kind: "place", id: "felt", wall: "left" });
 
-  // Matching interactive ribbon on the LEFT felt wave so both sides clearly invite direct pinning!
+  // Matching interactive ribbon on the LEFT floor-standing felt wave
   const leftFeltThemeBanner = label(leftThemeWall, 2.32, 0.32, 6.95, 2.34, 0.058, true, [640, 100]);
   dataTargets.set(leftFeltThemeBanner.mesh, { kind: "place", id: "felt", wall: "left" });
 
-  const leftTrimPoints = leftWave.getPoints(92).filter((p) => p.y > 0.95);
+  // Continuous pale-oak curved top wave trim + crisp recessed dark bronze shadow reveal + subtle 2700K amber LED contour
+  const leftTrimPoints = leftWave.getPoints(104).filter((p) => p.y > 0.25);
   for (let i = 1; i < leftTrimPoints.length; i++) {
     const a = leftTrimPoints[i - 1];
     const b = leftTrimPoints[i];
-    const seg = box(
-      leftThemeWall,
-      (a.x + b.x) / 2,
-      (a.y + b.y) / 2,
-      0.032,
-      a.distanceTo(b) + 0.02,
-      0.044,
-      0.050,
-      0xd5b386,
-      0.014,
-      0.44,
-    );
-    seg.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+    const len = a.distanceTo(b) + 0.02;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const seg = box(leftThemeWall, mx, my, 0.036, len, 0.048, 0.052, 0xd4b184, 0.014, 0.44);
+    seg.rotation.z = ang;
+    const revealSeg = box(leftThemeWall, mx, my + 0.020, 0.010, len, 0.018, 0.014, 0x765e46, 0.002, 0.7);
+    revealSeg.material = ledChannelMat;
+    revealSeg.rotation.z = ang;
+    const ledSeg = box(leftThemeWall, mx, my + 0.025, 0.016, len, 0.0085, 0.009, 0xffd282, 0.001, 0.5);
+    ledSeg.material = archiveLedGlow;
+    ledSeg.rotation.z = ang;
   }
-  // Subtle lower oak ledge under left felt wave
-  box(leftThemeWall, 6.93, 0.85, 0.065, 13.02, 0.034, 0.075, 0xd8b88c, 0.01, 0.44);
+  // Clean birch baseboard trim + subtle mid-span display rail (matching right floor-standing felt wall!)
+  box(leftThemeWall, 6.93, 0.14, 0.044, 13.84, 0.044, 0.034, 0xd8b98f, 0.008, 0.46);
+  box(leftThemeWall, 6.93, 0.62, 0.082, 1.38, 0.032, 0.088, 0xd8b88c, 0.01, 0.44).castShadow = true;
+  box(leftThemeWall, 6.93, 0.602, 0.066, 1.32, 0.011, 0.020, 0x765e46).material = ledChannelMat;
+  box(leftThemeWall, 6.93, 0.597, 0.070, 1.30, 0.008, 0.012, 0xffd282).material = archiveLedGlow;
+  addLedWash(leftThemeWall, 6.93, 0.44, 0.049, 1.30, 0.28);
 
   function createFeltSlots(count: number): FeltSlot[] {
     const out: FeltSlot[] = [];
@@ -1001,9 +1343,9 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   const RIGHT_FELT_MIN_Y = 0.72;
   const RIGHT_FELT_MAX_Y = 2.24;
 
-  const LEFT_FELT_MIN_X = 0.92;
-  const LEFT_FELT_MAX_X = 12.92;
-  const LEFT_FELT_MIN_Y = 1.12;
+  const LEFT_FELT_MIN_X = 0.72;
+  const LEFT_FELT_MAX_X = 13.12;
+  const LEFT_FELT_MIN_Y = 0.78;
   const LEFT_FELT_MAX_Y = 2.34;
   const tempFeltLocal = new T.Vector3();
 
@@ -1119,39 +1461,81 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   }
   anchors.set("felt", new T.Vector3(room.right - 0.34, 2.48, -0.95));
 
-  // Front-right grand dome crest: large backlit oak-framed Six-Sector Growth Compass (Direction A + C fusion!)
+  // Front-right grand dome crest: Museum-Grade Sculpted Birch & Brushed-Brass Proportional Growth Compass
+  // Visualizes TRUE observational balance across the 6 developmental domains (arc span strictly proportional to count/total!)
   const dial = new T.Group();
-  dial.position.set(-1.62, 1.74, 0.068);
+  dial.position.set(-1.62, 1.74, 0.072);
   themeWall.add(dial);
-  const compassHalo = new T.Mesh(new T.CircleGeometry(1.04, 56), compassHaloMat);
-  compassHalo.position.set(0, 0, -0.018);
+  const compassHalo = new T.Mesh(new T.PlaneGeometry(2.26, 2.26), compassHaloMat);
+  compassHalo.position.set(0, 0, -0.022);
+  compassHalo.raycast = () => {};
   dial.add(compassHalo);
-  const dialBacking = mesh(new T.CircleGeometry(0.88, 56), 0xfaf7f0, dial, 0, 0, 0, 0.72);
-  dataTargets.set(dialBacking, { kind: "place", id: "coverage" });
-  ring(dial, 0, 0, 0.024, 0.89, 0.036, 0xd4b487, 0.42, 0.14);
-  const wedges = compassColors.map((color, i) => {
-    const angle = Math.PI / 2 - (i + 1) * (Math.PI / 3);
-    const tile = mesh(
-      new T.RingGeometry(0.29, 0.78, 18, 1, angle + 0.025, Math.PI / 3 - 0.05),
-      color,
-      dial,
-      0,
-      0,
-      0.026,
-      0.62,
-    );
-    tile.material = mat(color, 0.62).clone();
-    const center = angle + Math.PI / 6;
-    const numeral = label(dial, 0.34, 0.29, Math.cos(center) * 0.535, Math.sin(center) * 0.535, 0.038, true, [180, 140]);
-    return { tile, numeral };
-  });
-  const centerDisk = label(dial, 0.48, 0.28, 0, 0, 0.042, true, [240, 130]);
+  // Subtle recessed architectural drop-shadow disc + layered blonde-birch outer medallion frame
+  const dialShadowRim = mesh(new T.CylinderGeometry(0.955, 0.968, 0.026, 64), 0x8f775b, dial, 0, 0, -0.008, 0.78, 0.08);
+  dialShadowRim.rotation.x = Math.PI / 2;
+  const dialWoodBezel = ring(dial, 0, 0, 0.018, 0.925, 0.044, 0xd4b282, 0.40, 0.06);
+  dialWoodBezel.castShadow = true;
+  // Precision brushed champagne-brass outer & inner bezel rings + 4 cardinal brass pips
+  ring(dial, 0, 0, 0.036, 0.878, 0.017, brassAccent, 0.24, 0.82);
+  ring(dial, 0, 0, 0.038, 0.305, 0.013, brassAccent, 0.24, 0.82);
+  for (let k = 0; k < 4; k++) {
+    const a = (k * Math.PI) / 2;
+    const pip = cylinder(dial, Math.cos(a) * 0.878, Math.sin(a) * 0.878, 0.046, 0.015, 0.018, 0.018, brassAccent, 14, 0.22, 0.84);
+    pip.rotation.x = Math.PI / 2;
+  }
+  // Ultra-crisp 1024x1024 HiDPI Proportional Compass Canvas Dial
+  const compassDialSurface = liveSurface(1024, 1024, new T.CircleGeometry(0.868, 72));
+  compassDialSurface.mesh.position.set(0, 0, 0.028);
+  dial.add(compassDialSurface.mesh);
+  surfaces.push(compassDialSurface);
+  dataTargets.set(compassDialSurface.mesh, { kind: "place", id: "coverage" });
 
-  // Middle valley: sleek ultra-thin gallery smart wall display
-  const display = box(themeWall, -4.25, 1.48, 0.068, 1.60, 0.88, 0.055, 0x2a2724, 0.024, 0.34, 0.42);
+  // Dynamic proportional invisible hit-wedges synced to data.sectors so clicking ANY proportional slice opens that domain!
+  const compassHitGroup = new T.Group();
+  compassHitGroup.position.set(0, 0, 0.040);
+  dial.add(compassHitGroup);
+  const compassHitGeos: T.BufferGeometry[] = [];
+  function rebuildCompassHits(
+    slices: { id: number; startAngle: number; sweepAngle: number }[],
+  ) {
+    for (const child of [...compassHitGroup.children]) {
+      dataTargets.delete(child);
+      compassHitGroup.remove(child);
+    }
+    for (const g of compassHitGeos) g.dispose();
+    compassHitGeos.length = 0;
+    for (const sl of slices) {
+      // Three.js RingGeometry theta starts at +X going CCW; convert from our clockwise-from-12-o'clock canvas angle!
+      const threeStart = Math.PI / 2 - (sl.startAngle + sl.sweepAngle);
+      const geo = new T.RingGeometry(0.31, 0.86, 20, 1, threeStart, Math.max(0.06, sl.sweepAngle));
+      compassHitGeos.push(geo);
+      const hitMesh = new T.Mesh(geo, hitProxyMat);
+      hitMesh.userData.hitProxy = true;
+      compassHitGroup.add(hitMesh);
+      dataTargets.set(hitMesh, { kind: "sector", id: sl.id });
+    }
+  }
+
+  // Middle valley: Nordic Gallery Frame Smart Wall TV (pale natural birch outer frame + subtle warm ambient halo + crisp 3-channel display)
+  const tvHalo = new T.Mesh(plane, ledHaloMat);
+  tvHalo.position.set(-4.25, 1.48, 0.043);
+  tvHalo.scale.set(2.12, 1.32, 1);
+  tvHalo.raycast = () => {};
+  themeWall.add(tvHalo);
+  const tvOuterFrame = box(themeWall, -4.25, 1.48, 0.056, 1.70, 0.96, 0.036, 0xd7bc96, 0.018, 0.44, 0.04);
+  tvOuterFrame.receiveShadow = true;
+  tvOuterFrame.castShadow = true;
+  const display = box(themeWall, -4.25, 1.48, 0.066, 1.60, 0.86, 0.032, 0x2f2d2a, 0.012, 0.36, 0.25);
   display.receiveShadow = true;
-  const activity = label(themeWall, 1.52, 0.80, -4.25, 1.48, 0.100);
+  const tvLed = box(themeWall, -3.50, 1.07, 0.084, 0.038, 0.010, 0.008, 0x76b88e, 0.003, 0.2, 0.1);
+  tvLed.material = new T.MeshStandardMaterial({ color: 0x76b88e, emissive: 0x4ca871, emissiveIntensity: 0.75, roughness: 0.25 });
+  const activity = label(themeWall, 1.54, 0.80, -4.25, 1.48, 0.086, false, [864, 448]);
   dataTargets.set(activity.mesh, { kind: "activity" });
+  dataTargets.set(tvOuterFrame, { kind: "activity" });
+  dataTargets.set(display, { kind: "activity" });
+  const tvImageCache = new Map<string, HTMLImageElement | "loading" | "error">();
+  let lastTvSnapshot: SceneSnapshot | null = null;
+  let tvRenderNonce = 0;
 
   // Compact 3 live workflow cards tucked cleanly beneath the wall TV display
   const cards = workflowSteps.map((step, i) => {
@@ -1167,48 +1551,79 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   anchors.set("coverage", new T.Vector3(room.right - 0.36, 2.78, 5.31));
 
   // =========================================================================
-  // CEILING: Matte plaster + perimeter cove light strips + recessed round lamps + forest-green oak fans
+  // Lit fixtures and a soft wash cast from the recessed ceiling perimeter.
   // =========================================================================
   box(ceiling, 0, 3.77, 0, fullWidth + 0.19, 0.21, fullDepth + 0.19, 0xf6f3ec, 0.04).material = ceilingFinish;
   for (const z of [room.back + 0.22, room.front - 0.21]) {
     box(ceiling, 0, 3.53, z, fullWidth - 0.15, 0.18, 0.29, 0xf3efe6, 0.03).material = ceilingFinish;
-    box(ceiling, 0, 3.602, z * 0.972, fullWidth - 0.28, 0.034, 0.052, 0xfff0d2).material = coveGlow;
   }
   for (const x of [room.left + 0.23, room.right - 0.23]) {
     box(ceiling, x, 3.53, 0, 0.28, 0.18, fullDepth - 0.40, 0xf3efe6, 0.03).material = ceilingFinish;
-    box(ceiling, x * 0.972, 3.60, 0, 0.052, 0.034, fullDepth - 0.40, 0xfff0d2).material = coveGlow;
   }
+  const ceilingSpill = new T.Mesh(new T.PlaneGeometry(fullWidth - 0.68, fullDepth - 0.66), coveWash);
+  ceilingSpill.position.y = 3.660;
+  ceilingSpill.rotation.x = Math.PI / 2;
+  ceilingSpill.raycast = () => {};
+  ceiling.add(ceilingSpill);
   for (const z of [-2.96, 0.72, 4.82]) {
     for (const x of [-4.95, 0.48, 5.05]) {
-      cylinder(ceiling, x, 3.63, z, 0.37, 0.37, 0.052, 0xe5dfd3, 28, 0.65);
-      cylinder(ceiling, x, 3.594, z, 0.346, 0.346, 0.026, 0xfff9ec, 28).material = lampGlow;
+      const discBody = cylinder(ceiling, x, 3.623, z, 0.282, 0.277, 0.073, 0x9da890, 40, 0.62);
+      cylinder(ceiling, x, 3.581, z, 0.255, 0.253, 0.028, 0xfff9ec, 40).material = lampGlow;
+      const housing = new T.Group();
+      housing.position.set(x, 3.593, z);
+      ceiling.add(housing);
+      mountGlbSlot("prop_disc_lamp", housing, {
+        targetWidth: 0.564,
+        pitchOffset: Math.PI / 2,
+        fits: ({ x, y, z }) => Math.min(x, z) > 0.45 && y > 0.035 && y < 0.123,
+        castShadow: false,
+        placeholders: [discBody],
+        signal: glbAbort.signal,
+      });
     }
   }
+  const fanBlade = new T.Shape();
+  fanBlade.moveTo(0.080, -0.044);
+  fanBlade.bezierCurveTo(0.31, -0.080, 0.54, -0.105, 0.74, -0.080);
+  fanBlade.bezierCurveTo(0.88, -0.066, 0.92, 0.016, 0.77, 0.072);
+  fanBlade.bezierCurveTo(0.57, 0.129, 0.27, 0.098, 0.080, 0.041);
+  fanBlade.closePath();
+  const bladeGeometry = new T.ExtrudeGeometry(fanBlade, {
+    depth: 0.019, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 14,
+  });
+  bladeGeometry.rotateX(-Math.PI / 2);
   for (const [x, z] of [
     [-4.22, -1.74],
     [1.97, -2.45],
     [-1.85, 2.78],
     [4.48, 2.08],
   ]) {
-    cylinder(ceiling, x, 3.48, z, 0.048, 0.052, 0.35, 0x3f5e4a, 14, 0.42, 0.28);
-    sphere(ceiling, x, 3.23, z, 0.178, 0.138, 0.174, 0x41614c, 0.42, 0.24);
-    sphere(ceiling, x, 3.148, z, 0.118, 0.082, 0.115, 0xeeebe1, 0.55);
-    for (let blade = 0; blade < 4; blade++) {
-      const angle = (blade * Math.PI) / 2 + 0.33;
-      const woodBlade = box(
-        ceiling,
-        x + Math.cos(angle) * 0.44,
-        3.238,
-        z + Math.sin(angle) * 0.44,
-        0.63,
-        0.028,
-        0.145,
-        0xe0be90,
-        0.014,
-        0.46,
-      );
-      woodBlade.rotation.y = -angle;
+    const fan = new T.Group();
+    fan.position.set(x, 0, z);
+    ceiling.add(fan);
+    const sage = 0x758670;
+    cylinder(fan, 0, 3.625, 0, 0.104, 0.099, 0.064, sage, 32, 0.65);
+    cylinder(fan, 0, 3.481, 0, 0.024, 0.026, 0.254, sage, 20, 0.62);
+    cylinder(fan, 0, 3.325, 0, 0.159, 0.145, 0.124, sage, 36, 0.55);
+    for (let blade = 0; blade < 3; blade++) {
+      const woodBlade = new T.Mesh(bladeGeometry, woodFinish);
+      woodBlade.position.y = 3.324;
+      woodBlade.rotation.y = blade * 2 * Math.PI / 3 + 0.33;
+      woodBlade.castShadow = true;
+      fan.add(woodBlade);
     }
+    const model = new T.Group();
+    model.position.set(x, 3.268, z);
+    ceiling.add(model);
+    mountGlbSlot("prop_ceiling_fan", model, {
+      targetWidth: 1.69,
+      fitHeight: 0.396,
+      fits: ({ x, y, z }) => y > 0.35 && Math.max(x, z) > 1.28 && Math.max(x, z) < 2.12 && Math.min(x, z) > 0.68,
+      placeholders: [fan],
+      signal: glbAbort.signal,
+      onMounted: markShadowDirty,
+    });
+    cylinder(ceiling, x, 3.253, z, 0.118, 0.112, 0.041, 0xfbf1de, 36).material = lampGlow;
   }
   for (const [x, z] of [
     [-2.49, -2.91],
@@ -1216,34 +1631,86 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     [4.76, -0.35],
   ]) {
     for (const offset of [-0.46, 0.46]) cylinder(ceiling, x + offset, 3.55, z, 0.015, 0.015, 0.22, 0xc3b7a6, 8, 0.4, 0.4);
-    box(ceiling, x, 3.438, z, 1.16, 0.058, 0.094, 0xe8e3d8, 0.014, 0.48, 0.15);
-    box(ceiling, x, 3.404, z, 1.105, 0.008, 0.082, 0xfff8e6).material = lampGlow;
+    const barBody = box(ceiling, x, 3.438, z, 1.22, 0.074, 0.126, 0xe8e3d8, 0.035, 0.48, 0.15);
+    box(ceiling, x, 3.397, z, 1.18, 0.019, 0.108, 0xfff8e6, 0.009).material = lampGlow;
+    const housing = new T.Group();
+    housing.position.set(x, 3.4, z);
+    ceiling.add(housing);
+    mountGlbSlot("prop_linear_lamp", housing, {
+      targetWidth: 1.22,
+      fits: ({ x, y, z }) => x >= 1.18 && z >= 0.073 && z < 0.24 && y > 0.033 && y < 0.139,
+      castShadow: false,
+      placeholders: [barBody],
+      signal: glbAbort.signal,
+    });
   }
 
-  // Sculptural botanical potted plants (matte ceramic pots + layered foliage)
+  // Sculptural botanical potted plants (matte ceramic planters + curved tapered botanical leaf blades, zero lumpy spheres!)
+  const leafShape = new T.Shape();
+  leafShape.moveTo(0, 0);
+  leafShape.bezierCurveTo(0.068, 0.065, 0.082, 0.20, 0, 0.34);
+  leafShape.bezierCurveTo(-0.082, 0.20, -0.068, 0.065, 0, 0);
+  const botanicalLeafGeo = new T.ExtrudeGeometry(leafShape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+  });
+  // Gently arch the blade slightly backward along its height for an organic drooping botanical silhouette
+  const leafPos = botanicalLeafGeo.attributes.position;
+  for (let i = 0; i < leafPos.count; i++) {
+    const ly = leafPos.getY(i);
+    const lz = leafPos.getZ(i);
+    const bend = (ly / 0.34) * (ly / 0.34) * 0.075;
+    leafPos.setZ(i, lz + bend);
+  }
+  botanicalLeafGeo.computeVertexNormals();
+  geometries.set("botanical-leaf", botanicalLeafGeo);
+
   const plant = (parent: T.Object3D, x: number, y: number, z: number, scale = 1) => {
     const node = new T.Group();
     node.position.set(x, y, z);
     node.scale.setScalar(scale);
     parent.add(node);
-    cylinder(node, 0, 0.14, 0, 0.20, 0.14, 0.27, 0xd8cfc1, 20, 0.58);
-    cylinder(node, 0, 0.275, 0, 0.184, 0.184, 0.022, 0x675243, 18, 0.92);
-    const greens = [0x597e61, 0x6f9368, 0x809d74, 0x4b7057];
-    for (let i = 0; i < 7; i++) {
-      const angle = i * 2.15;
-      const leaf = sphere(
-        node,
-        Math.cos(angle) * 0.125,
-        0.40 + (i % 3) * 0.11,
-        Math.sin(angle) * 0.125,
-        0.075,
-        0.21,
-        0.105,
-        greens[i % 4],
-        0.58,
-      );
-      leaf.rotation.z = Math.sin(angle) * 0.65;
-      leaf.rotation.x = Math.cos(angle) * 0.62;
+    const proc = new T.Group();
+    node.add(proc);
+    // Matte warm-oat ceramic planter with subtle satin-brass upper trim ring + dark potting soil
+    cylinder(proc, 0, 0.145, 0, 0.205, 0.145, 0.29, 0xe5dcd0, 22, 0.62);
+    cylinder(proc, 0, 0.286, 0, 0.208, 0.208, 0.014, brassAccent, 22, 0.32, 0.68);
+    cylinder(proc, 0, 0.278, 0, 0.184, 0.184, 0.022, 0x624f40, 18, 0.92);
+    const greens = [0x4c7858, 0x5f8c67, 0x739c74, 0x3f694d, 0x67946c];
+    const fronds: { angle: number; tilt: number; stemH: number; leafScale: number }[] = [
+      { angle: 0.25, tilt: 0.22, stemH: 0.44, leafScale: 1.08 },
+      { angle: 1.38, tilt: 0.34, stemH: 0.37, leafScale: 0.96 },
+      { angle: 2.52, tilt: 0.28, stemH: 0.48, leafScale: 1.12 },
+      { angle: 3.68, tilt: 0.38, stemH: 0.34, leafScale: 0.90 },
+      { angle: 4.82, tilt: 0.26, stemH: 0.42, leafScale: 1.02 },
+      { angle: 5.76, tilt: 0.44, stemH: 0.29, leafScale: 0.82 },
+      { angle: 0.85, tilt: 0.14, stemH: 0.54, leafScale: 0.92 },
+    ];
+    fronds.forEach((f, idx) => {
+      const frond = new T.Group();
+      frond.position.set(Math.cos(f.angle) * 0.032, 0.28, Math.sin(f.angle) * 0.032);
+      frond.rotation.y = -f.angle + Math.PI / 2;
+      frond.rotation.x = f.tilt;
+      proc.add(frond);
+      cylinder(frond, 0, f.stemH / 2, 0, 0.006, 0.011, f.stemH, 0x4b6e4e, 8, 0.72);
+      const blade = new T.Mesh(botanicalLeafGeo, mat(greens[idx % greens.length], 0.52, 0.02));
+      blade.position.set(0, f.stemH - 0.02, 0);
+      blade.rotation.x = 0.36;
+      blade.scale.set(f.leafScale, f.leafScale * 1.05, 1);
+      blade.castShadow = true;
+      frond.add(blade);
+    });
+    if (scale >= 0.7) {
+      mountGlbSlot("plant", node, {
+        targetHeight: 1.02,
+        targetWidth: 0.78,
+        placeholders: [proc],
+        signal: glbAbort.signal,
+        onMounted: markShadowDirty,
+      });
     }
     return node;
   };
@@ -1286,14 +1753,11 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   anchors.set("archives", new T.Vector3(doorway, 2.75, utility.front + 0.14));
 
   function makeSprout(parent: T.Object3D, y: number) {
+    // Refined sage-linen & brushed-brass bookmark ribbon tab marking active child growth portfolios
     const g = new T.Group();
-    g.position.set(0.06, y, 0.06);
-    const stem = cylinder(g, 0, 0.025, 0, 0.008, 0.008, 0.05, 0x45855b, 8, 0.5);
-    stem.rotation.z = 0.08;
-    const leafL = sphere(g, -0.022, 0.052, 0, 0.026, 0.014, 0.015, 0x5ea373, 0.45);
-    leafL.rotation.z = 0.45;
-    const leafR = sphere(g, 0.024, 0.056, 0, 0.028, 0.014, 0.015, 0x70b484, 0.45);
-    leafR.rotation.z = -0.4;
+    g.position.set(0.068, y, 0.095);
+    box(g, 0, 0.024, 0, 0.044, 0.052, 0.010, 0x4d8a65, 0.003, 0.58);
+    box(g, 0, 0.042, 0.006, 0.032, 0.010, 0.004, brassAccent, 0.001, 0.28, 0.74);
     g.visible = false;
     parent.add(g);
     return g;
@@ -1307,48 +1771,98 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     return bar;
   }
 
-  // Bespoke backlit honey-oak & linen-backed museum shelves with recessed 3000K LED strip under EVERY tier!
+  // Bespoke backlit honey-oak & linen-backed museum shelves with recessed 3000K LED strip + warm wall-wash under EVERY tier!
+  const childBoxTints = [0x9fd0b4, 0xedeae0, 0xffded0]; // Distinct Nordic muted sage, warm oatmeal, soft apricot-blush!
+  const archiveBoxHitGeo = new T.BoxGeometry(0.28, 0.34, 0.14);
+  const teacherBoxHitGeo = new T.BoxGeometry(0.22, 0.42, 0.34);
+  const teacherSlots: {
+    group: T.Group;
+    id: string;
+    home: number;
+    hoverOffset: number;
+  }[] = [];
+
   function archiveShelf(x: number, z: number, w: number) {
     const rack = new T.Group();
     rack.position.set(x, 0, z);
     scene.add(rack);
     dataTargets.set(rack, { kind: "place", id: "archives" });
-    const side = w / 2 - 0.042;
-    const height = 2.66;
-    const depth = 0.42;
-    const galleryOak = 0xc9a77e;
-    const galleryShelf = 0xd6b891;
-    // Warm oatmeal-linen backing brightens every bay so each child's archive box reads effortlessly!
-    box(rack, 0, height / 2, -0.19, w, height, 0.04, 0xf3ece0, 0.014, 0.86);
-    for (const edge of [-side, side]) box(rack, edge, height / 2, 0, 0.074, height, depth, galleryOak, 0.016, 0.44, 0.04);
-    const tiers = [0.16, 0.64, 1.12, 1.60, 2.08, 2.62];
+    const side = w / 2 - 0.036;
+    const height = 3.38; // True floor-to-ceiling gallery bay matching approved 2900K render!
+    const depth = 0.44;
+    const galleryOak = 0xd9c2a0;
+    const galleryShelf = 0xe1ccb0;
+    // Tactile woven medium-warm oatmeal-taupe linen backing so 2900K creamy warm-white shelf halos glow realistically!
+    const backPanel = box(rack, 0, height / 2, -0.20, w - 0.04, height, 0.032, 0xc3b096, 0.008, 0.90);
+    backPanel.material = archiveLinenMat;
+    backPanel.receiveShadow = true;
+    for (const edge of [-side, side]) {
+      box(rack, edge, height / 2, 0, 0.064, height, depth, galleryOak, 0.010, 0.44, 0.02).receiveShadow = true;
+    }
+    // Base recessed birch toe-kick plinth matching approved render
+    box(rack, 0, 0.08, -0.02, w - 0.06, 0.16, depth - 0.04, 0xcfb692, 0.006, 0.48);
+
+    const tiers = [0.16, 0.70, 1.24, 1.78, 2.32, 2.86, 3.36];
     for (let t = 0; t < tiers.length; t++) {
       const y = tiers[t];
-      box(rack, 0, y, 0, w, 0.050, depth + 0.02, galleryShelf, 0.012, 0.42, 0.04).receiveShadow = true;
-      // Subtle satin-brass inlay strip on top crown & middle showcase shelf
-      if (t === 0 || t === tiers.length - 1) {
-        box(rack, 0, y, depth / 2 + 0.014, w - 0.08, 0.012, 0.008, brassAccent, 0.003, 0.28, 0.74);
-      }
-      // Warm 3000K recessed LED light bar underneath EVERY upper shelf
+      box(rack, 0, y, 0, w, 0.044, depth + 0.015, galleryShelf, 0.008, 0.42, 0.02).receiveShadow = true;
+      // Crisp 2900K creamy warm-white recessed front LED strip + top back-wall & inner side-cheek grazing halo + bottom shadow depth!
       if (t > 0) {
-        box(rack, 0, y - 0.035, 0.06, w - 0.16, 0.013, 0.026, 0xffe9c2).material = archiveLedGlow;
+        const bayH = y - tiers[t - 1] - 0.044;
+        const innerW = w - 0.13;
+        // Razor-crisp 2900K linear LED light bar tucked directly underneath the front shelf lip (exact render look!)
+        box(rack, 0, y - 0.026, depth / 2 - 0.055, innerW, 0.011, 0.018, 0xfff9ee).material = archiveLedGlow;
+        // Soft 2900K downward grazing glow along the woven linen back wall
+        addLedWash(rack, 0, y - 0.024 - bayH * 0.34, -0.176, innerW, bayH * 0.68);
+        // Subtle 2900K vertical cheek halos kissing both inner birch side walls (key architectural realism cue!)
+        addLedWash(rack, -side + 0.036, y - 0.024 - bayH * 0.30, 0.01, depth - 0.08, bayH * 0.60, { rotY: Math.PI / 2 });
+        addLedWash(rack, side - 0.036, y - 0.024 - bayH * 0.30, 0.01, depth - 0.08, bayH * 0.60, { rotY: -Math.PI / 2 });
+        // Natural recessed ambient shadow gradient at the lower half of each compartment
+        const shadeMesh = new T.Mesh(plane, shelfShadeMat);
+        shadeMesh.position.set(0, tiers[t - 1] + 0.022 + bayH * 0.24, -0.177);
+        shadeMesh.scale.set(innerW, bayH * 0.48, 1);
+        shadeMesh.raycast = () => {};
+        rack.add(shadeMesh);
       }
-      if (t >= 4) continue; // Top tier displays subtle brass art objects & ceramic vessels!
-      const bins = Math.round(w / 0.34);
+      // Eye-level child keepsake tiers (tiers 1 & 2 -> y=0.70 and y=1.24, plus tier 3 overflow if class > 24!)
+      if (t < 1 || t > 3) continue;
+      const bins = Math.round((w - 0.14) / 0.28);
       for (let i = 0; i < bins; i++) {
-        const left = (w * (i + 0.5)) / bins - w / 2;
+        const innerSpan = w - 0.16;
+        const left = -innerSpan / 2 + (innerSpan * (i + 0.5)) / bins;
         const folder = new T.Group();
-        folder.position.set(left, y + 0.028, 0.06);
+        folder.position.set(left, y + 0.024, 0.04);
         rack.add(folder);
-        const top = 0.31;
-        const width = w / bins - 0.045;
-        const color = archiveTones[fileSlots.length % archiveTones.length];
-        box(folder, 0, top / 2, 0, width, top, 0.31, color, 0.015, 0.60);
-        // Tiny brushed brass spine pull on every archive box
-        box(folder, 0, 0.045, 0.158, 0.065, 0.014, 0.01, brassAccent, 0.004, 0.3, 0.72);
-        const face = label(folder, width - 0.025, 0.175, 0, 0.162, 0.160, false, [240, 144]);
-        const sprout = makeSprout(folder, top + 0.006);
-        const radarMesh = makeRadarBar(folder, top - 0.024);
+        const top = 0.35;
+        const width = Math.min(0.24, innerSpan / bins - 0.025);
+        const slotIdx = fileSlots.length;
+        // Lightweight invisible hit-proxy for crisp hover & click without raycasting GLB triangles
+        const hitMesh = new T.Mesh(archiveBoxHitGeo, hitProxyMat);
+        hitMesh.position.set(0, top / 2, 0);
+        hitMesh.userData.hitProxy = true;
+        folder.add(hitMesh);
+
+        // Fallback procedural rounded keepsake box hidden automatically once Tripo3D GLB mounts
+        const fallbackGroup = new T.Group();
+        folder.add(fallbackGroup);
+        const color = archiveTones[slotIdx % archiveTones.length];
+        box(fallbackGroup, 0, top / 2, 0, width, top, 0.09, color, 0.018, 0.68);
+        box(fallbackGroup, -width * 0.34, top * 0.42, 0.048, 0.045, 0.045, 0.014, 0xe8d5b8, 0.012, 0.46);
+
+        mountGlbSlot("archive_box_child", folder, {
+          targetHeight: top,
+          targetWidth: width,
+          yawOffset: 0,
+          castShadow: false,
+          tintHex: childBoxTints[slotIdx % childBoxTints.length],
+          placeholders: [fallbackGroup],
+          signal: glbAbort.signal,
+        });
+
+        // Clean ivory spine/cover name-tag centered cleanly over the recessed window
+        const face = label(folder, 0.126, 0.078, -0.012, 0.212, 0.056, false, [220, 136]);
+        const sprout = makeSprout(folder, top + 0.008);
+        const radarMesh = makeRadarBar(folder, top - 0.018);
         folder.visible = false;
         fileSlots.push({
           group: folder,
@@ -1364,20 +1878,133 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
         });
       }
     }
-    // Decorative brass-framed album & small sculptural vessel on top luxury display tier
-    box(rack, -w * 0.22, 2.26, 0.02, 0.24, 0.30, 0.03, brassAccent, 0.008, 0.32, 0.72);
-    box(rack, -w * 0.22, 2.26, 0.036, 0.19, 0.25, 0.01, 0xf4ede0, 0.004, 0.85);
-    cylinder(rack, w * 0.24, 2.20, 0.02, 0.055, 0.072, 0.20, 0xd2c4b0, 16, 0.45);
     block(x, z, w, depth + 0.04);
   }
-  archiveShelf(-2.42, -6.66, 1.56);
-  archiveShelf(-0.62, -6.66, 1.72);
-  archiveShelf(1.72, -6.66, 1.72);
-  archiveShelf(3.52, -6.66, 1.56);
+
+  // Dedicated Far-Right Full-Height Bay: 教师工作档案专区 (Deep Forest Pine & Walnut-Camel Brass-Trimmed Professional Dossiers — 1:1 with 2900K render!)
+  function teacherArchiveShelf(x: number, z: number, w: number) {
+    const rack = new T.Group();
+    rack.position.set(x, 0, z);
+    scene.add(rack);
+    const side = w / 2 - 0.036;
+    const height = 3.38;
+    const depth = 0.44;
+    const galleryOak = 0xd9c2a0;
+    const galleryShelf = 0xe1ccb0;
+    const backPanel = box(rack, 0, height / 2, -0.20, w - 0.04, height, 0.032, 0xc3b096, 0.008, 0.90);
+    backPanel.material = archiveLinenMat;
+    backPanel.receiveShadow = true;
+    for (const edge of [-side, side]) {
+      box(rack, edge, height / 2, 0, 0.064, height, depth, galleryOak, 0.010, 0.44, 0.02).receiveShadow = true;
+    }
+    box(rack, 0, 0.08, -0.02, w - 0.06, 0.16, depth - 0.04, 0xcfb692, 0.006, 0.48);
+
+    const tiers = [0.16, 0.70, 1.24, 1.78, 2.32, 2.86, 3.36];
+    for (let t = 0; t < tiers.length; t++) {
+      const sy = tiers[t];
+      box(rack, 0, sy, 0, w, 0.044, depth + 0.015, galleryShelf, 0.008, 0.42, 0.02).receiveShadow = true;
+      if (t > 0) {
+        const bayH = sy - tiers[t - 1] - 0.044;
+        const innerW = w - 0.13;
+        box(rack, 0, sy - 0.026, depth / 2 - 0.055, innerW, 0.011, 0.018, 0xfff9ee).material = archiveLedGlow;
+        addLedWash(rack, 0, sy - 0.024 - bayH * 0.34, -0.176, innerW, bayH * 0.68);
+        addLedWash(rack, -side + 0.036, sy - 0.024 - bayH * 0.30, 0.01, depth - 0.08, bayH * 0.60, { rotY: Math.PI / 2 });
+        addLedWash(rack, side - 0.036, sy - 0.024 - bayH * 0.30, 0.01, depth - 0.08, bayH * 0.60, { rotY: -Math.PI / 2 });
+        const shadeMesh = new T.Mesh(plane, shelfShadeMat);
+        shadeMesh.position.set(0, tiers[t - 1] + 0.022 + bayH * 0.24, -0.177);
+        shadeMesh.scale.set(innerW, bayH * 0.48, 1);
+        shadeMesh.raycast = () => {};
+        rack.add(shadeMesh);
+      }
+    }
+
+    // Crisp Chinese Zone Plaque: 「教师工作档案」 mounted neatly on upper eye-level gallery shelf (y=2.04)
+    const plaqueBack = box(rack, 0, 2.04, 0.02, 1.10, 0.24, 0.020, 0xfaf5eb, 0.012, 0.65);
+    box(rack, 0, 2.04, 0.016, 1.13, 0.27, 0.012, brassAccent, 0.008, 0.28, 0.74);
+    const teacherSign = label(rack, 1.04, 0.20, 0, 2.04, 0.036, false, [360, 82]);
+    teacherSign.update("teacher-zone-sign", (ctx, cw, ch) => {
+      ctx.fillStyle = "#faf6ee";
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.fillStyle = "#284b3a";
+      ctx.fillRect(14, 16, 6, ch - 32);
+      ctx.textAlign = "left";
+      text(ctx, "教师工作档案", 32, 48, 28, "#224635", cw - 50, 700);
+      text(ctx, "5 册班务专匣", 32, 72, 16, "#667c6f", cw - 50, 600);
+    });
+    dataTargets.set(plaqueBack, { kind: "place", id: "archives" });
+
+    // 5 Sleek Upright Tripo3D Teacher Work Dossiers (alternating Deep Forest Pine Green & Warm Walnut-Camel on eye-level shelf y=1.24!)
+    const count = teacherArchives.length;
+    const span = w - 0.24;
+    teacherArchives.forEach((item, idx) => {
+      const bx = -span / 2 + (span * (idx + 0.5)) / count;
+      const dossier = new T.Group();
+      dossier.position.set(bx, 1.264, 0.03);
+      rack.add(dossier);
+
+      const hit = new T.Mesh(teacherBoxHitGeo, hitProxyMat);
+      hit.position.set(0, 0.21, 0);
+      hit.userData.hitProxy = true;
+      dossier.add(hit);
+
+      const fallback = new T.Group();
+      dossier.add(fallback);
+      const toneHex = item.tone === "green" ? 0x284b3a : 0x9c7e5e;
+      box(fallback, 0, 0.21, 0, 0.14, 0.42, 0.30, toneHex, 0.010, 0.62);
+      box(fallback, 0, 0.22, 0.155, 0.085, 0.12, 0.008, brassAccent, 0.003, 0.28, 0.74);
+
+      const slotName: GlbSlotId = item.tone === "green" ? "archive_box_teacher_green" : "archive_box_teacher_walnut";
+      mountGlbSlot(slotName, dossier, {
+        targetHeight: 0.43,
+        targetWidth: 0.35,
+        yawOffset: -Math.PI / 2,
+        castShadow: false,
+        placeholders: [fallback],
+        signal: glbAbort.signal,
+      });
+
+      const spinePlate = label(dossier, 0.105, 0.068, 0, 0.198, 0.172, false, [180, 116]);
+      spinePlate.update(`teacher-box-${item.id}`, (ctx, cw, ch) => {
+        ctx.fillStyle = "#c9ae7a";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = "#faf7f0";
+        ctx.fillRect(8, 8, cw - 16, ch - 16);
+        ctx.textAlign = "center";
+        text(ctx, item.short, cw / 2, 54, 28, "#234233", cw - 24, 750);
+        text(ctx, item.subtitle.slice(0, 6), cw / 2, 88, 17, "#5e7466", cw - 24, 600);
+      });
+
+      dataTargets.set(dossier, { kind: "teacher-archive", id: item.id });
+      teacherSlots.push({ group: dossier, id: item.id, home: dossier.position.z, hoverOffset: 0 });
+    });
+
+    // Lower tier decorative companion archival volumes (y=0.70, matching the rich dual-row dossier look in our 2900K render!)
+    for (let j = 0; j < 5; j++) {
+      const bx = -span / 2 + (span * (j + 0.5)) / 5;
+      const dec = new T.Group();
+      dec.position.set(bx, 0.724, 0.03);
+      rack.add(dec);
+      const decSlot: GlbSlotId = j % 2 === 1 ? "archive_box_teacher_green" : "archive_box_teacher_walnut";
+      mountGlbSlot(decSlot, dec, {
+        targetHeight: 0.43,
+        targetWidth: 0.35,
+        yawOffset: -Math.PI / 2,
+        castShadow: false,
+        signal: glbAbort.signal,
+      });
+    }
+    block(x, z, w, depth + 0.06);
+  }
+
+  // 4 Full-height bays separated evenly by the 5 fluted oak slat columns!
+  archiveShelf(-2.14, -6.64, 1.54);
+  archiveShelf(-0.26, -6.64, 1.54);
+  archiveShelf(1.62, -6.64, 1.54);
+  teacherArchiveShelf(3.48, -6.64, 1.50);
   const shelfCapacity = fileSlots.length;
-  const centerShelf = 1.60;
+  const centerShelf = 1.24;
   fileSlots.sort(
-    (a, b) => Math.abs(a.tier - centerShelf) - Math.abs(b.tier - centerShelf) || Math.abs(a.x - 0.55) - Math.abs(b.x - 0.55),
+    (a, b) => Math.abs(a.tier - centerShelf) - Math.abs(b.tier - centerShelf) || Math.abs(a.x - 0.0) - Math.abs(b.x - 0.0),
   );
 
   // Harmonized Nordic Luxury Archive Gallery Furniture: Travertine & Fluted-Oak Curator Console + Brass Lamp + Sage-Bouclé Reading Corner!
@@ -1395,12 +2022,69 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   cylinder(galleryConsole, 0.45, 0.94, 0, 0.014, 0.014, 0.33, brassAccent, 10, 0.26, 0.76);
   sphere(galleryConsole, 0.45, 1.11, 0, 0.135, 0.075, 0.135, brassAccent, 0.24, 0.74);
   sphere(galleryConsole, 0.45, 1.05, 0, 0.042, 0.042, 0.042, 0xffe6b3, 0.2).material = amberOrbMat;
-  // Open cream linen portfolio book & small ceramic sage vase with eucalyptus sprig on left side of console
-  box(galleryConsole, -0.18, 0.762, 0.02, 0.42, 0.024, 0.30, 0xe8efe9, 0.006, 0.84);
-  box(galleryConsole, -0.18, 0.776, 0.02, 0.38, 0.012, 0.26, 0xfcf9f2, 0.004, 0.90);
-  cylinder(galleryConsole, -0.54, 0.84, -0.05, 0.048, 0.064, 0.18, 0xe7e0d2, 16, 0.48);
-  sphere(galleryConsole, -0.54, 0.98, -0.05, 0.065, 0.095, 0.065, 0x76997d, 0.56);
+  // Open cream linen illustrated Growth Book ("兴趣地图" spread motif) & oak picture-book easel on console
+  dataTargets.set(galleryConsole, { kind: "place", id: "archives" });
+  box(galleryConsole, -0.14, 0.762, 0.02, 0.46, 0.024, 0.31, 0x3b6a52, 0.006, 0.78);
+  box(galleryConsole, -0.14, 0.777, 0.02, 0.42, 0.012, 0.27, 0xfaf5ea, 0.004, 0.90);
+  // Subtle miniature watercolor island & photo-card accents painted onto the open book spread
+  box(galleryConsole, -0.24, 0.784, 0.02, 0.16, 0.003, 0.18, 0xbdd3b0, 0.001, 0.86);
+  box(galleryConsole, -0.24, 0.786, 0.06, 0.06, 0.002, 0.05, 0xa8cde0, 0.001, 0.72);
+  box(galleryConsole, -0.04, 0.784, -0.03, 0.13, 0.003, 0.09, 0xedd5b0, 0.001, 0.86);
+  box(galleryConsole, -0.04, 0.784, 0.07, 0.13, 0.003, 0.07, 0xdfece1, 0.001, 0.86);
+  // Warm oak tabletop picture-book easel displaying a framed storybook cover
+  const miniEasel = new T.Group();
+  miniEasel.position.set(-0.54, 0.75, -0.02);
+  miniEasel.rotation.y = 0.28;
+  galleryConsole.add(miniEasel);
+  box(miniEasel, 0, 0.012, 0.02, 0.20, 0.018, 0.14, 0xc7a376, 0.004, 0.46);
+  const easelBack = box(miniEasel, 0, 0.125, -0.045, 0.026, 0.24, 0.018, 0xb89265, 0.004, 0.48);
+  easelBack.rotation.x = 0.32;
+  const bookStand = new T.Group();
+  bookStand.position.set(0, 0.14, 0.01);
+  bookStand.rotation.x = -0.22;
+  miniEasel.add(bookStand);
+  box(bookStand, 0, 0, 0, 0.22, 0.26, 0.018, 0xfaf5ea, 0.005, 0.72);
+  box(bookStand, 0, 0.02, 0.011, 0.175, 0.155, 0.004, 0xc9dabf, 0.002, 0.82);
+  box(bookStand, 0, -0.085, 0.011, 0.14, 0.018, 0.004, 0x2a5f46, 0.002, 0.78);
   block(-1.85, -5.02, 1.56, 0.56);
+
+  // Warm Kindergarten Storybook Nook Garland: delicate string + warm fairy bulbs + miniature pastel polaroid cards across Archive Room arch
+  const buntingGroup = new T.Group();
+  scene.add(buntingGroup);
+  const buntingSpanLeft = utility.left + 0.45;
+  const buntingSpanRight = utility.right - 0.45;
+  const buntingZ = utility.front - 0.18;
+  const buntingCards = 9;
+  const polaroidTones = [0xf6e6d4, 0xddebe0, 0xf3e0dc, 0xe2eaf2, 0xf5ecd2];
+  for (let i = 0; i < buntingCards; i++) {
+    const t = (i + 0.5) / buntingCards;
+    const bx = T.MathUtils.lerp(buntingSpanLeft, buntingSpanRight, t);
+    const sag = Math.sin(t * Math.PI) * 0.24;
+    const by = 2.92 - sag;
+    // Soft warm fairy light bulb tucked right above each card
+    const bulb = sphere(buntingGroup, bx, by + 0.04, buntingZ, 0.022, 0.022, 0.022, 0xffe4aa, 0.2);
+    bulb.material = amberOrbMat;
+    // Tiny angled matte polaroid keepsake card hung by brass clip
+    const cardWrap = new T.Group();
+    cardWrap.position.set(bx, by - 0.11, buntingZ);
+    cardWrap.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.07;
+    buntingGroup.add(cardWrap);
+    box(cardWrap, 0, 0.105, 0, 0.018, 0.028, 0.014, brassAccent, 0.002, 0.3, 0.72);
+    box(cardWrap, 0, 0, 0, 0.17, 0.20, 0.009, 0xfbf7ef, 0.003, 0.86);
+    box(cardWrap, 0, 0.016, 0.006, 0.135, 0.13, 0.003, polaroidTones[i % polaroidTones.length], 0.001, 0.84);
+  }
+  // Delicate brass cord connecting the garland segments
+  for (let i = 0; i < buntingCards; i++) {
+    const t0 = i / buntingCards;
+    const t1 = (i + 1) / buntingCards;
+    const x0 = T.MathUtils.lerp(buntingSpanLeft, buntingSpanRight, t0);
+    const x1 = T.MathUtils.lerp(buntingSpanLeft, buntingSpanRight, t1);
+    const y0 = 2.96 - Math.sin(t0 * Math.PI) * 0.24;
+    const y1 = 2.96 - Math.sin(t1 * Math.PI) * 0.24;
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const seg = box(buntingGroup, (x0 + x1) / 2, (y0 + y1) / 2, buntingZ, len, 0.008, 0.008, 0xc7a77b, 0.002, 0.45, 0.45);
+    seg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+  }
 
   // Soft sunlit sage-bouclé reading armchair + petite round travertine side table inside right wing!
   const galleryChair = new T.Group();
@@ -1408,12 +2092,26 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   galleryChair.rotation.y = -0.58;
   scene.add(galleryChair);
   shadow(galleryChair, 0, 0, 1.05, 1.0);
-  box(galleryChair, 0, 0.34, 0, 0.76, 0.24, 0.70, 0x9ab2a2, 0.09, 0.88).castShadow = true;
-  box(galleryChair, 0, 0.74, -0.26, 0.78, 0.64, 0.18, 0x90a998, 0.09, 0.88).castShadow = true;
+  const galleryChairProc = new T.Group();
+  galleryChair.add(galleryChairProc);
+  const gSeat = box(galleryChairProc, 0, 0.34, 0, 0.76, 0.24, 0.70, 0x9ab2a2, 0.09, 0.88);
+  gSeat.material = boucleSageMat;
+  gSeat.castShadow = true;
+  const gBack = box(galleryChairProc, 0, 0.74, -0.26, 0.78, 0.64, 0.18, 0x90a998, 0.09, 0.88);
+  gBack.material = boucleSageMat;
+  gBack.castShadow = true;
   for (const side of [-1, 1]) {
-    box(galleryChair, side * 0.36, 0.54, 0.02, 0.14, 0.30, 0.64, 0xa3baab, 0.06, 0.88);
-    for (const dz of [-0.24, 0.24]) cylinder(galleryChair, side * 0.28, 0.12, dz, 0.022, 0.016, 0.24, 0xc8a77e, 10, 0.44);
+    const gArm = box(galleryChairProc, side * 0.36, 0.54, 0.02, 0.14, 0.30, 0.64, 0xa3baab, 0.06, 0.88);
+    gArm.material = boucleSageMat;
+    for (const dz of [-0.24, 0.24]) cylinder(galleryChairProc, side * 0.28, 0.12, dz, 0.022, 0.016, 0.24, 0xc8a77e, 10, 0.44);
   }
+  mountGlbSlot("armchair", galleryChair, {
+    targetHeight: 0.96,
+    targetWidth: 0.88,
+    placeholders: [galleryChairProc],
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
   // Petite round travertine & brass side table beside the reading chair
   cylinder(scene, 2.02, 0.25, -5.32, 0.018, 0.022, 0.48, brassAccent, 12, 0.28, 0.76);
   cylinder(scene, 2.02, 0.025, -5.32, 0.14, 0.15, 0.024, brassAccent, 18, 0.28, 0.76);
@@ -1425,7 +2123,16 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   // =========================================================================
   const records = new Map<string, T.Object3D>();
   const zoneGroups = new Map<ClassroomZoneId, T.Group>();
-  const zoneBlockers = new Map<ClassroomZoneId, { x: number; z: number; width: number; depth: number }>();
+  const zoneBlockers = new Map<ClassroomZoneId, { box: Blocker; offset: Position }[]>();
+
+  function addZoneBlocker(id: ClassroomZoneId, width: number, depth: number, offset = { x: 0, z: 0 }) {
+    const group = zoneGroups.get(id)!;
+    const box = { x: group.position.x + offset.x, z: group.position.z + offset.z, width, depth };
+    blockers.push(box);
+    const entries = zoneBlockers.get(id) ?? [];
+    entries.push({ box, offset });
+    zoneBlockers.set(id, entries);
+  }
 
   // Soft radial floor heatmap halo texture (shared across all 4 zones!)
   const heatCanvas = document.createElement("canvas");
@@ -1442,7 +2149,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   const heatHaloGeo = new T.PlaneGeometry(1, 1);
 
   const zoneHeatMeshes = new Map<ClassroomZoneId, { mesh: T.Mesh; mat: T.MeshBasicMaterial }>();
-  const zoneEditRings = new Map<ClassroomZoneId, { mesh: T.Mesh; mat: T.MeshBasicMaterial }>();
+  const zoneEditRings = new Map<ClassroomZoneId, { mesh: T.Mesh; arrow: T.Mesh; mat: T.MeshBasicMaterial }>();
 
   function attachZoneOverlays(zoneId: ClassroomZoneId, group: T.Group, radius: number) {
     const heatMat = new T.MeshBasicMaterial({
@@ -1459,6 +2166,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     heatMesh.position.set(0, 0.025, 0);
     heatMesh.scale.set(radius * 2.4, radius * 2.4, 1);
     heatMesh.visible = false;
+    heatMesh.userData.ignoreLayoutPick = true;
     group.add(heatMesh);
     zoneHeatMeshes.set(zoneId, { mesh: heatMesh, mat: heatMat });
 
@@ -1474,7 +2182,12 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     editMesh.position.set(0, 0.031, 0);
     editMesh.visible = false;
     group.add(editMesh);
-    zoneEditRings.set(zoneId, { mesh: editMesh, mat: editMat });
+    const arrow = new T.Mesh(new T.CircleGeometry(0.16, 3, -Math.PI / 2), editMat);
+    arrow.rotation.x = -Math.PI / 2;
+    arrow.position.set(0, 0.036, radius + 0.10);
+    arrow.visible = false;
+    group.add(arrow);
+    zoneEditRings.set(zoneId, { mesh: editMesh, arrow, mat: editMat });
   }
 
   // Sculpted Direction-A muted-sage studio chairs (parented to zone group so dragging moves chairs seamlessly!)
@@ -1484,11 +2197,21 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     group.rotation.y = rotation;
     parent.add(group);
     shadow(group, 0, 0, 0.78, 0.78);
-    box(group, 0, 0.36, 0, 0.44, 0.075, 0.42, color, 0.038, 0.70).castShadow = true;
-    box(group, 0, 0.60, 0.19, 0.44, 0.34, 0.07, color, 0.036, 0.70).castShadow = true;
+    const proc = new T.Group();
+    group.add(proc);
+    box(proc, 0, 0.36, 0, 0.44, 0.075, 0.42, color, 0.038, 0.70).castShadow = true;
+    box(proc, 0, 0.60, 0.19, 0.44, 0.34, 0.07, color, 0.036, 0.70).castShadow = true;
     for (const dx of [-0.15, 0.15]) {
-      for (const dz of [-0.14, 0.14]) cylinder(group, dx, 0.18, dz, 0.018, 0.015, 0.36, trim, 10, 0.46);
+      for (const dz of [-0.14, 0.14]) cylinder(proc, dx, 0.18, dz, 0.018, 0.015, 0.36, trim, 10, 0.46);
     }
+    mountGlbSlot("chair_studio", group, {
+      targetHeight: 0.78,
+      targetWidth: 0.52,
+      yawOffset: Math.PI / 2,
+      castShadow: false,
+      placeholders: [proc],
+      signal: glbAbort.signal,
+    });
     return group;
   };
 
@@ -1499,51 +2222,154 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     g.rotation.y = rotation;
     parent.add(g);
     shadow(g, 0, 0, 0.48, 0.48);
-    box(g, 0, 0.24, 0, 0.30, 0.044, 0.28, 0x99b39d, 0.022, 0.66).castShadow = true;
-    box(g, 0, 0.40, 0.125, 0.30, 0.24, 0.046, 0x8ea992, 0.026, 0.66).castShadow = true;
+    const proc = new T.Group();
+    g.add(proc);
+    box(proc, 0, 0.24, 0, 0.30, 0.044, 0.28, 0x99b39d, 0.022, 0.66).castShadow = true;
+    box(proc, 0, 0.40, 0.125, 0.30, 0.24, 0.046, 0x8ea992, 0.026, 0.66).castShadow = true;
     for (const side of [-0.135, 0.135]) {
-      box(g, side, 0.125, 0, 0.032, 0.25, 0.26, 0xd4b48a, 0.012, 0.48).castShadow = true;
+      box(proc, side, 0.125, 0, 0.032, 0.25, 0.26, 0xd4b48a, 0.012, 0.48).castShadow = true;
     }
+    mountGlbSlot("chair_kids", g, {
+      targetHeight: 0.52,
+      targetWidth: 0.38,
+      castShadow: false,
+      placeholders: [proc],
+      signal: glbAbort.signal,
+    });
     return g;
   }
 
-  // Lower authentic kindergarten pale-oak & muted-sage round activity table (height 0.46m!)
-  function activityRoundTable(x: number, z: number, kind: "blocks" | "books" | "nature") {
+  // =========================================================================
+  // ALL 7 AUTHENTIC KINDERGARTEN ZONES WITH FRESHLY MODELED TRIPO3D GLB PROPS!
+  // =========================================================================
+  function createZoneRoot(id: ClassroomZoneId, x: number, z: number, radius: number, blockW = 1.65, blockD = 1.55) {
     const g = new T.Group();
     g.position.set(x, 0, z);
     scene.add(g);
-    zoneGroups.set(kind, g);
-    attachZoneOverlays(kind, g, 1.15);
-    shadow(g, 0, 0, 1.72, 1.72);
-    cylinder(g, 0, 0.44, 0, 0.65, 0.65, 0.056, 0x9cb59f, 32, 0.56).castShadow = true;
-    const top = cylinder(g, 0, 0.46, 0, 0.60, 0.60, 0.032, pale, 32, 0.40);
-    top.material = woodFinish;
-    top.receiveShadow = true;
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2 + Math.PI / 4;
-      cylinder(g, Math.cos(a) * 0.40, 0.215, Math.sin(a) * 0.40, 0.032, 0.038, 0.43, 0xd0ae82, 14, 0.48).castShadow = true;
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2 + 0.35;
-      childChair(g, Math.cos(a) * 0.78, Math.sin(a) * 0.78, -a + Math.PI / 2);
-    }
-    if (kind === "blocks") {
-      box(g, -0.14, 0.51, -0.06, 0.15, 0.07, 0.07, 0xdcb272, 0.012, 0.52);
-      box(g, 0.06, 0.51, 0.10, 0.11, 0.07, 0.11, 0x8ea993, 0.012, 0.52);
-      box(g, -0.04, 0.575, -0.04, 0.10, 0.06, 0.06, 0xcf9478, 0.012, 0.52);
-      cylinder(g, 0.16, 0.52, -0.12, 0.042, 0.042, 0.09, 0x8ca2b4, 14, 0.52);
-    } else if (kind === "books") {
-      book(g, -0.12, 0.50, 0.06, 0xcfa27f, 0.24);
-      book(g, 0.15, 0.50, -0.10, 0x8ca390, -0.35);
-      cylinder(g, 0.02, 0.53, -0.20, 0.05, 0.042, 0.11, 0xefe1ca, 14, 0.62);
-    } else {
-      plant(g, 0.04, 0.48, -0.04, 0.38);
-      box(g, -0.17, 0.495, 0.11, 0.20, 0.028, 0.16, 0xd8be9a, 0.01, 0.48);
-    }
-    const zoneBlocker = { x, z, width: 1.72, depth: 1.72 };
-    blockers.push(zoneBlocker);
-    zoneBlockers.set(kind, zoneBlocker);
+    zoneGroups.set(id, g);
+    attachZoneOverlays(id, g, radius);
+    const hit = new T.Mesh(roundTableHitGeo, hitProxyMat);
+    hit.position.y = 0.28;
+    hit.userData.hitProxy = true;
+    g.add(hit);
+    addZoneBlocker(id, blockW, blockD);
+    return g;
   }
+
+  // 1) 阅读区 (reading — front-right canvas teepee + window reading lounge anchor)
+  const readingZone = createZoneRoot("reading", 4.55, 4.65, 1.25, 1.3, 1.3);
+
+  // 2) 建构区 (blocks — front-left Tripo3D rainbow arched wooden block bridge set + wooden play rug!)
+  const blocksZone = createZoneRoot("blocks", -3.55, 3.35, 1.3, 1.72, 1.55);
+  box(blocksZone, 0, 0.015, 0, 2.05, 0.016, 1.65, 0xeae2d2, 0.02, 0.92).receiveShadow = true;
+  shadow(blocksZone, 0, 0, 1.65, 1.35);
+  mountGlbSlot("prop_blocks_bridge", blocksZone, {
+    targetHeight: 0.74,
+    targetWidth: 1.56,
+    yawOffset: 0.28,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+
+  // 3) 美工区 (art — mid-left Tripo3D birch kids art table + twin wooden painting easel!)
+  const artZone = createZoneRoot("art", -4.25, 0.15, 1.25, 1.65, 1.75);
+  shadow(artZone, 0, 0.15, 1.55, 1.45);
+  const artTableSlot = new T.Group();
+  artTableSlot.position.set(0.12, 0, 0.24);
+  artZone.add(artTableSlot);
+  mountGlbSlot("prop_art_table", artTableSlot, {
+    targetHeight: 0.66,
+    targetWidth: 1.46,
+    yawOffset: Math.PI / 2,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+  const easelSlot = new T.Group();
+  easelSlot.position.set(-0.55, 0, -0.78);
+  easelSlot.rotation.y = 0.65;
+  artZone.add(easelSlot);
+  shadow(easelSlot, 0, 0, 0.9, 0.85);
+  mountGlbSlot("prop_art_easel", easelSlot, {
+    targetHeight: 1.18,
+    targetWidth: 0.88,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+
+  // 4) 益智区 (puzzle — back-left low round oak table + Tripo3D Montessori balance scale & sorting tray!)
+  const puzzleZone = createZoneRoot("puzzle", -4.25, -2.65, 1.15, 1.65, 1.65);
+  shadow(puzzleZone, 0, 0, 1.65, 1.65);
+  const puzzleTableProc = new T.Group();
+  puzzleZone.add(puzzleTableProc);
+  cylinder(puzzleTableProc, 0, 0.44, 0, 0.62, 0.62, 0.052, 0x9cb59f, 28, 0.56).castShadow = true;
+  mountGlbSlot("table_round", puzzleZone, {
+    targetHeight: 0.46,
+    targetWidth: 1.26,
+    placeholders: [puzzleTableProc],
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3 + 0.45;
+    childChair(puzzleZone, Math.cos(a) * 0.76, Math.sin(a) * 0.76, -a + Math.PI / 2);
+  }
+  const scaleSlot = new T.Group();
+  scaleSlot.position.set(0, 0.46, 0);
+  puzzleZone.add(scaleSlot);
+  mountGlbSlot("prop_puzzle_scale", scaleSlot, {
+    targetHeight: 0.40,
+    targetWidth: 0.86,
+    yawOffset: 0.35,
+    castShadow: false,
+    signal: glbAbort.signal,
+  });
+
+  // 5) 表演区 (performance — rear-right upright piano + Tripo3D Orff xylophone & rhythm stand!)
+  const perfZone = createZoneRoot("performance", 4.45, -2.25, 1.18, 1.45, 1.35);
+  shadow(perfZone, 0, 0, 1.25, 1.0);
+  mountGlbSlot("prop_music_stand", perfZone, {
+    targetHeight: 0.96,
+    targetWidth: 1.18,
+    yawOffset: -Math.PI / 2,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+
+  // 6) 角色游戏区 (dramatic — mid-right Nordic birch play kitchen & cafe + tea corner!)
+  const dramaticZone = createZoneRoot("dramatic", 4.25, 1.35, 1.22, 1.48, 1.45);
+  shadow(dramaticZone, 0, 0, 1.45, 1.05);
+  mountGlbSlot("prop_play_kitchen", dramaticZone, {
+    targetHeight: 1.04,
+    targetWidth: 1.36,
+    yawOffset: -Math.PI / 2,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+
+  // 7) 体育游戏区 (sports — indoor Pikler climbing arch + pastel soft climbing blocks flowing straight out to sunlit courtyard!)
+  const sportsZone = createZoneRoot("sports", -0.25, 5.15, 1.4, 2.2, 1.25);
+  const piklerSlot = new T.Group();
+  piklerSlot.position.set(-0.72, 0.014, -0.22);
+  piklerSlot.rotation.y = 0.25;
+  sportsZone.add(piklerSlot);
+  shadow(piklerSlot, 0, 0, 1.18, 0.92);
+  mountGlbSlot("prop_pikler_arch", piklerSlot, {
+    targetHeight: 0.72,
+    targetWidth: 1.14,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
+  const softClimbSlot = new T.Group();
+  softClimbSlot.position.set(0.78, 0.014, -0.15);
+  softClimbSlot.rotation.y = -0.32;
+  sportsZone.add(softClimbSlot);
+  shadow(softClimbSlot, 0, 0, 1.22, 0.98);
+  mountGlbSlot("prop_soft_climb", softClimbSlot, {
+    targetHeight: 0.56,
+    targetWidth: 1.22,
+    signal: glbAbort.signal,
+    onMounted: markShadowDirty,
+  });
 
   function book(parent: T.Object3D, x: number, y: number, z: number, color: number, rotation = 0) {
     const group = new T.Group();
@@ -1571,28 +2397,26 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     });
   }
 
-  // Spread the 3 low kindergarten round tables wide apart so the sunlit oak center feels grand & airy!
-  activityRoundTable(-3.45, 2.55, "blocks");
-  activityRoundTable(-3.55, -1.65, "books");
-  activityRoundTable(3.05, -2.15, "nature");
-
-  // Low birch picture-book display along the left wall (NO loft, NO office desk!)
+  // Low birch picture-book display along the left floor-standing felt wall (open front book display rail!)
   for (const lz of [-1.45, 1.75]) {
     const shelf = new T.Group();
     shelf.position.set(room.left + 0.30, 0, lz);
     shelf.rotation.y = Math.PI / 2;
     scene.add(shelf);
-    box(shelf, 0, 0.38, 0, 1.85, 0.76, 0.36, 0xdcc09a, 0.028, 0.48).castShadow = true;
+    box(shelf, 0, 0.38, -0.02, 1.85, 0.76, 0.32, 0xdcc09a, 0.024, 0.48).castShadow = true;
     box(shelf, 0, 0.78, 0, 1.90, 0.042, 0.40, pale, 0.014, 0.42).material = woodFinish;
+    // Slim birch front retainer rails holding the picture books cleanly visible
+    box(shelf, 0, 0.46, 0.185, 1.78, 0.032, 0.022, 0xcfae82, 0.006, 0.46);
     for (const bx of [-0.64, -0.32, 0, 0.32, 0.64]) {
-      box(shelf, bx, 0.56, 0.15, 0.22, 0.28, 0.045, [0x92a896, 0xdab784, 0xcf9e88, 0x99aab8, 0xbeaeb8][Math.abs(Math.round(bx * 3)) % 5], 0.012, 0.66);
+      box(shelf, bx, 0.57, 0.162, 0.22, 0.28, 0.036, [0x92a896, 0xdab784, 0xcf9e88, 0x99aab8, 0xbeaeb8][Math.abs(Math.round(bx * 3)) % 5], 0.010, 0.66);
     }
     block(room.left + 0.34, lz, 0.46, 1.95);
   }
 
-  // Low curved mint-trimmed play material shelf near front-left window
+  // Low curved mint-trimmed play material shelf tucked along left wall beside Blocks zone (keeping south terrace wide open!)
   const playShelf = new T.Group();
-  playShelf.position.set(-1.65, 0, 5.95);
+  playShelf.position.set(room.left + 0.34, 0, 3.85);
+  playShelf.rotation.y = Math.PI / 2;
   scene.add(playShelf);
   box(playShelf, 0, 0.32, 0, 1.50, 0.62, 0.40, 0xdcc09a, 0.028, 0.48).castShadow = true;
   for (const sx of [-0.76, 0.76]) {
@@ -1600,7 +2424,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   }
   box(playShelf, -0.32, 0.69, 0, 0.32, 0.11, 0.24, 0xd2b082, 0.018, 0.62);
   box(playShelf, 0.30, 0.69, 0, 0.32, 0.11, 0.24, 0x9db5a0, 0.018, 0.62);
-  block(-1.65, 5.95, 1.62, 0.48);
+  block(room.left + 0.36, 3.85, 0.48, 1.62);
 
   // Lower, Sleeker Central Direction-A Oak Studio Table (方桌审核台 — height 0.66m, movable zone!)
   const review = new T.Group();
@@ -1632,13 +2456,13 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     book(reviewStack, -0.74, 0.73 + i * 0.042, -0.15, [0x829985, 0xd1ad86, 0xa89b9d][i], 0.08 + i * 0.05);
   }
   plant(review, 0.42, 0.705, -0.26, 0.48);
+  // 4 ergonomic studio chairs around the ONE compact rear-center 4-seat oak studio table (strictly 4 core merged Skills!)
   for (const dx of [-0.54, 0.54]) {
-    chair(review, dx, -0.88, 0x89a18d, Math.PI);
-    chair(review, dx, 0.90, 0x94ab97);
+    chair(review, dx, -0.85, 0x89a18d, Math.PI);
+    chair(review, dx, 0.85, 0x94ab97, 0);
   }
-  const reviewBlocker = { x: reviewStation.x, z: reviewStation.z, width: 2.34, depth: 2.24 };
-  blockers.push(reviewBlocker);
-  zoneBlockers.set("review", reviewBlocker);
+  addZoneBlocker("review", 2.26, 1.56);
+  const workstationHitGeo = new T.BoxGeometry(1.12, 0.88, 0.68);
 
   // 3D Sociogram Silk Arcs Layer (P0-1 Social Lens)
   const socialArcGroup = new T.Group();
@@ -1663,44 +2487,79 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     socialArcGeos.length = 0;
   }
 
-  // Calm window-side linen lounge chairs (cozy reading nook by front-right arched window)
+  // Calm window-side linen lounge chairs tucked neatly inside front-right Reading Nook (leaving terrace opening clear!)
   for (const [x, z, angle] of [
-    [2.35, 6.02, 0.28],
-    [3.55, 6.02, -0.26],
+    [3.55, 5.55, 0.48],
+    [4.65, 5.88, -0.32],
   ]) {
     const lounge = new T.Group();
-    lounge.position.set(x, 0, z);
+    const offset = { x: x - readingZone.position.x, z: z - readingZone.position.z };
+    lounge.position.set(offset.x, 0, offset.z);
     lounge.rotation.y = angle;
-    scene.add(lounge);
+    readingZone.add(lounge);
     shadow(lounge, 0, 0, 1.02, 0.92);
-    box(lounge, 0, 0.28, 0, 0.72, 0.36, 0.64, 0xebe2d3, 0.11, 0.82).castShadow = true;
-    box(lounge, 0, 0.54, 0.22, 0.68, 0.38, 0.15, 0xf0e9dc, 0.084, 0.82);
-    for (const side of [-1, 1]) box(lounge, side * 0.33, 0.45, 0, 0.125, 0.18, 0.58, 0xede5d7, 0.064, 0.82);
-    box(lounge, -0.08, 0.55, 0.11, 0.25, 0.22, 0.075, 0x8da591, 0.038, 0.84).rotation.z = 0.14;
-    block(x, z, 0.66, 0.66);
+    const proc = new T.Group();
+    lounge.add(proc);
+    const lBase = box(proc, 0, 0.28, 0, 0.72, 0.36, 0.64, 0xebe2d3, 0.11, 0.82);
+    lBase.material = boucleCreamMat;
+    lBase.castShadow = true;
+    const lBack = box(proc, 0, 0.54, 0.22, 0.68, 0.38, 0.15, 0xf0e9dc, 0.084, 0.82);
+    lBack.material = boucleCreamMat;
+    for (const side of [-1, 1]) {
+      const lArm = box(proc, side * 0.33, 0.45, 0, 0.125, 0.18, 0.58, 0xede5d7, 0.064, 0.82);
+      lArm.material = boucleCreamMat;
+    }
+    const lPillow = box(proc, -0.08, 0.55, 0.11, 0.25, 0.22, 0.075, 0x8da591, 0.038, 0.84);
+    lPillow.material = boucleSageMat;
+    lPillow.rotation.z = 0.14;
+    mountGlbSlot("lounge_chair", lounge, {
+      targetHeight: 0.76,
+      targetWidth: 0.78,
+      placeholders: [proc],
+      signal: glbAbort.signal,
+      onMounted: markShadowDirty,
+    });
+    addZoneBlocker("reading", 0.66, 0.66, offset);
   }
 
-  // Walkable pathfinding grid (rebuilt dynamically whenever custom zone layout commits!)
-  const moveFree = (x: number, z: number, margin = 0.22) =>
-    x >= bounds.left &&
-    x <= bounds.right &&
-    z >= bounds.back &&
-    z <= bounds.front &&
-    blockers.every((b) => Math.abs(x - b.x) > b.width / 2 + margin || Math.abs(z - b.z) > b.depth / 2 + margin);
+  const moveFree = (x: number, z: number, margin = 0.22) => {
+    const insideRoom = x >= bounds.left && x <= bounds.right && z >= bounds.back && z <= bounds.front;
+    const throughDoor = z > bounds.front && z <= room.front + 0.30 &&
+      windows.some(([left, right]) => x >= left + margin && x <= right - margin);
+    const inYard = x >= playgroundYard.left + margin && x <= playgroundYard.right - margin &&
+      z > room.front + 0.30 && z <= playgroundYard.rear - 0.30;
+    if (!insideRoom && !throughDoor && !inYard) return false;
+    return blockers.every((b) => {
+      const dx = x - b.x;
+      const dz = z - b.z;
+      const local = b.yaw ? rotateOffset(dx, dz, -b.yaw) : { x: dx, z: dz };
+      return Math.abs(local.x) > b.width / 2 + margin || Math.abs(local.z) > b.depth / 2 + margin;
+    });
+  };
 
   let grid: T.Vector3[] = [];
   let adjacent: number[][] = [];
   function rebuildNavGrid() {
     const nextGrid: T.Vector3[] = [];
-    for (let x = bounds.left; x <= bounds.right; x += 0.38) {
-      for (let z = bounds.back; z <= bounds.front; z += 0.38) {
-        if (moveFree(x, z)) nextGrid.push(new T.Vector3(x, 0, z));
+    const coordinates = new Map<string, number>();
+    const offsets: [number, number][] = [];
+    const spacing = 0.38;
+    for (let ix = 0; playgroundYard.left + ix * spacing <= playgroundYard.right; ix++) {
+      for (let iz = 0; bounds.back + iz * spacing <= playgroundYard.rear; iz++) {
+        const x = playgroundYard.left + ix * spacing;
+        const z = bounds.back + iz * spacing;
+        if (!moveFree(x, z)) continue;
+        coordinates.set(`${ix},${iz}`, nextGrid.length);
+        offsets.push([ix, iz]);
+        nextGrid.push(new T.Vector3(x, 0, z));
       }
     }
     grid = nextGrid;
-    adjacent = grid.map((v, i) =>
-      grid.flatMap((p, j) => (i !== j && v.distanceToSquared(p) < 0.39 ** 2 ? [j] : [])),
-    );
+    adjacent = offsets.map(([x, z]) => {
+      const neighbors = [coordinates.get(`${x - 1},${z}`), coordinates.get(`${x + 1},${z}`),
+        coordinates.get(`${x},${z - 1}`), coordinates.get(`${x},${z + 1}`)];
+      return neighbors.filter((i): i is number => i !== undefined);
+    });
   }
   rebuildNavGrid();
   const nearest = (p: Position) =>
@@ -1746,8 +2605,14 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     const s = customSpec || stations[id];
     const body = new T.Group();
     const model = new T.Group();
+    const procRig = new T.Group();
     model.scale.setScalar(0.88);
     shadow(body, 0, 0, 0.76, 0.64);
+    const hitMesh = new T.Mesh(buddyHitGeo, hitProxyMat);
+    hitMesh.position.y = 0.76;
+    hitMesh.userData.hitProxy = true;
+    body.add(hitMesh);
+    model.add(procRig);
     body.add(model);
     scene.add(body);
     if (id === "coordinator") {
@@ -1757,7 +2622,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     const rgba = skinColors[index % skinColors.length];
     const face = new T.Group();
     face.position.y = 1.34;
-    model.add(face);
+    procRig.add(face);
     // Warm matte Nordic ceramic-wood head & delicate minimal features (Direction A art-toy aesthetic!)
     sphere(face, 0, 0.017, 0, 0.235, 0.262, 0.218, rgba, 0.58);
     const eyes: T.Mesh[] = [];
@@ -1794,24 +2659,24 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       box(face, 0, 0.015, 0.236, 0.034, 0.008, 0.010, 0x8a755b, 0.003, 0.36, 0.48);
     }
 
-    const shirt = box(model, 0, 0.886, 0, 0.40, 0.47, 0.270, s.color, 0.122, 0.66);
+    const shirt = box(procRig, 0, 0.886, 0, 0.40, 0.47, 0.270, s.color, 0.122, 0.66);
     shirt.rotation.x = -0.016;
-    box(model, 0, 0.883, 0.142, 0.028, 0.34, 0.020, 0xf7f2e8, 0.01, 0.72);
-    box(model, 0.098, 0.972, 0.142, 0.082, 0.064, 0.018, 0xf5ebd8, 0.016, 0.72);
-    sphere(model, 0, 1.132, 0, 0.092, 0.084, 0.094, rgba, 0.58);
+    box(procRig, 0, 0.883, 0.142, 0.028, 0.34, 0.020, 0xf7f2e8, 0.01, 0.72);
+    box(procRig, 0.098, 0.972, 0.142, 0.082, 0.064, 0.018, 0xf5ebd8, 0.016, 0.72);
+    sphere(procRig, 0, 1.132, 0, 0.092, 0.084, 0.094, rgba, 0.58);
     const arms: T.Group[] = [];
     const legs: T.Group[] = [];
     for (const side of [-1, 1]) {
       const shoulder = new T.Group();
       shoulder.position.set(side * 0.196, 1.024, 0);
-      model.add(shoulder);
+      procRig.add(shoulder);
       shoulder.rotation.z = side * 0.13;
       box(shoulder, 0, -0.150, 0.001, 0.134, 0.326, 0.138, s.color, 0.054, 0.66);
       sphere(shoulder, 0, -0.334, 0.004, 0.066, 0.072, 0.064, rgba, 0.58);
       arms.push(shoulder);
       const hip = new T.Group();
       hip.position.set(side * 0.104, 0.688, 0);
-      model.add(hip);
+      procRig.add(hip);
       // Warm oatmeal-taupe linen trousers + soft suede-walnut rounded shoes (NO harsh cartoon black boots!)
       box(hip, 0, -0.228, 0, 0.144, 0.470, 0.152, 0x857a6e, 0.058, 0.74);
       box(hip, 0, -0.568, 0.042, 0.150, 0.146, 0.226, 0x6f5c4d, 0.062, 0.62);
@@ -1844,7 +2709,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     const workYaw = homeYaw;
     body.position.set(home.x, 0, home.z);
     body.rotation.y = homeYaw;
-    return {
+    const actorObj = {
       id,
       index,
       body,
@@ -1862,7 +2727,22 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       path: [] as T.Vector3[],
       target: "",
       visualSig: `${s.color}:${s.style}:${s.x}:${s.z}`,
+      glbAnim: undefined as GlbAnimController | undefined,
     };
+    if (!customSpec && stations[id]) {
+      mountGlbSlot(`buddy_${id}` as GlbSlotId, model, {
+        targetHeight: 1.62,
+        yawOffset: -Math.PI / 2,
+        riggedYawOffset: 0,
+        placeholders: [procRig],
+        signal: glbAbort.signal,
+        onMounted: (_root, anim) => {
+          actorObj.glbAnim = anim;
+          markShadowDirty();
+        },
+      });
+    }
+    return actorObj;
   }
   const actors = new Map(Object.keys(stations).map((id, index) => [id, makeActor(id, index)]));
 
@@ -1886,11 +2766,11 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   ) {
     const activeById = new Map(rolesList.map((r) => [r.id, r]));
 
-    // 1. Toggle built-in visibility & remove deleted custom agents cleanly
+    // 1. Keep ONLY the 4 merged core foreground staff visible (+ any custom user-added agents), eliminating clutter!
     for (const [id, actor] of [...actors.entries()]) {
       const incoming = activeById.get(id);
       if (stations[id]) {
-        actor.body.visible = Boolean(incoming);
+        actor.body.visible = Boolean(incoming) && CORE_FOUR_BUDDY_IDS.has(id);
       } else if (!incoming) {
         scene.remove(actor.body);
         actors.delete(id);
@@ -1928,19 +2808,37 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     }
   }
 
-  function animate(actor: ReturnType<typeof makeActor>, time: number, walking: boolean, working: boolean, reduced: boolean) {
+  function animate(
+    actor: ReturnType<typeof makeActor>,
+    time: number,
+    walking: boolean,
+    working: boolean,
+    reduced: boolean,
+    dt = 0.016,
+    seated = false,
+  ) {
+    if (actor.glbAnim?.hasSkeleton) {
+      actor.glbAnim.update(dt, walking, working, reduced, seated);
+      actor.model.position.y = 0;
+      actor.model.rotation.set(0, 0, 0);
+      return;
+    }
     const rhythm = time + actor.index * 0.73;
     const wave = reduced ? 0 : Math.sin(rhythm * (walking ? 10.5 : 4.3));
     const breath = reduced ? 0 : Math.sin(rhythm * 2.1);
     const blink = reduced ? 1 : Math.min(1, Math.abs((rhythm % 4.3) - 0.17) * 18 + 0.10);
     for (const eye of actor.eyes) eye.scale.y = 0.026 * blink;
 
-    actor.model.position.y = walking ? Math.abs(wave) * 0.055 : breath * 0.017;
-    actor.model.rotation.z = walking ? wave * 0.036 : breath * 0.026;
+    const sitDrop = seated && !walking ? -0.26 : 0;
+    actor.model.position.y = sitDrop + (walking ? Math.abs(wave) * 0.055 : breath * 0.014);
+    actor.model.rotation.z = walking ? wave * 0.036 : breath * 0.020;
     actor.model.rotation.x = walking ? 0.04 : working ? 0.072 + breath * 0.016 : breath * 0.013;
     actor.face.rotation.x = working ? 0.14 + wave * 0.052 : breath * 0.054;
     actor.face.rotation.y = reduced ? 0 : Math.sin(rhythm * (working ? 1.64 : 0.83)) * (working ? 0.12 : 0.24);
-    actor.legs.forEach((leg, i) => (leg.rotation.x = walking ? wave * 0.48 * (i === 0 ? -1 : 1) : breath * 0.03 * (i === 0 ? 1 : -1)));
+    actor.legs.forEach((leg, i) => {
+      if (seated && !walking) leg.rotation.x = -1.35;
+      else leg.rotation.x = walking ? wave * 0.48 * (i === 0 ? -1 : 1) : breath * 0.03 * (i === 0 ? 1 : -1);
+    });
 
     let motion: [number, number] = [-0.08 - breath * 0.13, -0.08 + breath * 0.12];
     if (walking) motion = [wave * 0.6, -wave * 0.6];
@@ -2021,8 +2919,9 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     const cx = grp ? grp.position.x : reviewStation.x;
     const cz = grp ? grp.position.z : reviewStation.z;
     const [ox, oz] = ROUNDTABLE_SEAT_OFFSETS[idx % ROUNDTABLE_SEAT_OFFSETS.length];
-    const x = T.MathUtils.clamp(cx + ox, bounds.left + 0.5, bounds.right - 0.5);
-    const z = T.MathUtils.clamp(cz + oz, bounds.back + 0.5, bounds.front - 0.5);
+    const offset = rotateOffset(ox, oz, grp?.rotation.y ?? 0);
+    const x = T.MathUtils.clamp(cx + offset.x, bounds.left + 0.5, bounds.right - 0.5);
+    const z = T.MathUtils.clamp(cz + offset.z, bounds.back + 0.5, bounds.front - 0.5);
     const yaw = Math.atan2(cx - x, cz - z);
     return { x, z, yaw };
   }
@@ -2095,23 +2994,51 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     }
   }
 
+  let zoneNavigationDirty = false;
   function applyZoneLayout(zones: ZoneLayoutItem[], rebuildNav = true) {
-    let changed = false;
     for (const z of zones) {
       const grp = zoneGroups.get(z.id);
-      if (grp && (grp.position.x !== z.x || grp.position.z !== z.z)) {
-        grp.position.set(z.x, 0, z.z);
-        changed = true;
+      const yaw = T.MathUtils.degToRad(z.rotation);
+      if (!grp || (grp.position.x === z.x && grp.position.z === z.z && grp.rotation.y === yaw)) continue;
+      grp.position.set(z.x, 0, z.z);
+      grp.rotation.y = yaw;
+      zoneNavigationDirty = true;
+      markShadowDirty();
+      for (const { box, offset } of zoneBlockers.get(z.id) ?? []) {
+        const rotated = rotateOffset(offset.x, offset.z, yaw);
+        box.x = z.x + rotated.x;
+        box.z = z.z + rotated.z;
+        box.yaw = yaw;
       }
-      const b = zoneBlockers.get(z.id);
-      if (b && (b.x !== z.x || b.z !== z.z)) {
-        b.x = z.x;
-        b.z = z.z;
-        changed = true;
+      if (z.id === "review") {
+        const seatMap: Record<string, [number, number]> = {
+          coordinator: [-0.54, -0.76],
+          notice: [0.54, -0.76],
+          daily: [-0.54, 0.76],
+          recognize: [0.54, 0.76],
+        };
+        for (const [aid, [ox, oz]] of Object.entries(seatMap)) {
+          const act = actors.get(aid);
+          if (act) {
+            const seated = Math.hypot(act.body.position.x - act.home.x, act.body.position.z - act.home.z) < 0.3;
+            const offset = rotateOffset(ox, oz, yaw);
+            act.home.x = act.work.x = z.x + offset.x;
+            act.home.z = act.work.z = z.z + offset.z;
+            act.homeYaw = act.workYaw = buddyYaw[aid] + yaw;
+            if (seated) {
+              act.body.position.set(act.home.x, 0, act.home.z);
+              act.body.rotation.y = act.homeYaw;
+              act.path = [];
+            }
+          }
+        }
       }
     }
-    if (changed && rebuildNav) rebuildNavGrid();
-    if (activeLens === "social") rebuildSocialArcs(latestAnalytics);
+    if (zoneNavigationDirty && rebuildNav) {
+      rebuildNavGrid();
+      zoneNavigationDirty = false;
+      if (activeLens === "social") rebuildSocialArcs(latestAnalytics);
+    }
   }
 
   function setLens(lens: SpatialLens, analytics: SpatialAnalytics, _zones: ZoneLayoutItem[] = DEFAULT_ZONES) {
@@ -2139,12 +3066,13 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     rebuildSocialArcs(analytics);
   }
 
-  function setLayoutEditMode(enabled: boolean, draggingZoneId: ClassroomZoneId | null = null) {
+  function setLayoutEditMode(enabled: boolean, selectedZoneId: ClassroomZoneId | null = null) {
     layoutEditActive = enabled;
     for (const [zid, ringObj] of zoneEditRings) {
       ringObj.mesh.visible = enabled;
+      const active = zid === selectedZoneId;
+      ringObj.arrow.visible = enabled && active;
       if (enabled) {
-        const active = zid === draggingZoneId;
         ringObj.mat.color.setHex(active ? 0xd98f32 : 0x2a7a56);
         ringObj.mat.opacity = active ? 0.96 : 0.72;
         ringObj.mesh.scale.setScalar(active ? 1.07 : 1.0);
@@ -2163,8 +3091,8 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
 
   // Living Time-of-Day Lighting switch (morning / afternoon / evening)
   function setLighting(mood: LightingMood) {
-    daylight.map = gardenTextures[mood];
-    daylight.needsUpdate = true;
+    garden.setMood(mood);
+    markShadowDirty();
     if (mood === "evening") {
       if (scene.fog instanceof T.FogExp2) {
         scene.fog.color.set(0x182026);
@@ -2179,15 +3107,20 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       sun.position.set(2.5, 6.2, 15.0);
       bounce.color.set(0xffd296);
       bounce.intensity = 0.35;
+      warmCenter.visible = true;
       warmCenter.intensity = 1.95;
-      warmArchive.intensity = 2.15;
-      warmArchiveRight.intensity = 2.15;
-      warmFelt.intensity = 1.75;
-      lampGlow.emissiveIntensity = 1.35;
-      coveGlow.emissiveIntensity = 1.45;
-      archiveLedGlow.emissiveIntensity = 2.25;
-      compassHaloMat.opacity = 0.48;
+      warmArchive.intensity = 1.88;
+      warmFelt.visible = true;
+      warmFelt.intensity = 1.35;
+      lampGlow.emissiveIntensity = 1.72;
+      coveWash.opacity = 0.84;
+      archiveLedGlow.emissiveIntensity = 2.35;
+      ledWashMat.opacity = 0.96;
+      shelfShadeMat.opacity = 0.92;
+      ledHaloMat.opacity = 0.74;
+      compassHaloMat.opacity = 0.66;
       sunPatchMat.opacity = 0.0;
+      sunBeamMat.opacity = 0.0;
     } else if (mood === "morning") {
       if (scene.fog instanceof T.FogExp2) {
         scene.fog.color.set(0xf3f5f4);
@@ -2196,44 +3129,52 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       scene.environmentIntensity = 0.44;
       hemi.color.set(0xf6f9fa);
       hemi.groundColor.set(0xc0ae96);
-      hemi.intensity = 0.92;
+      hemi.intensity = 0.98;
       sun.color.set(0xfff6e4);
       sun.intensity = 2.65;
       sun.position.set(-4.2, 9.2, 13.8);
       bounce.color.set(0xd8eaf6);
-      bounce.intensity = 0.42;
-      warmCenter.intensity = 0.24;
-      warmArchive.intensity = 1.75;
-      warmArchiveRight.intensity = 1.75;
-      warmFelt.intensity = 0.28;
-      lampGlow.emissiveIntensity = 0.62;
-      coveGlow.emissiveIntensity = 0.72;
-      archiveLedGlow.emissiveIntensity = 1.85;
-      compassHaloMat.opacity = 0.22;
+      bounce.intensity = 0.48;
+      warmCenter.visible = true;
+      warmCenter.intensity = 0.72;
+      warmArchive.intensity = 1.25;
+      warmFelt.visible = false;
+      lampGlow.emissiveIntensity = 1.22;
+      coveWash.opacity = 0.55;
+      archiveLedGlow.emissiveIntensity = 1.65;
+      ledWashMat.opacity = 0.72;
+      shelfShadeMat.opacity = 0.74;
+      ledHaloMat.opacity = 0.46;
+      compassHaloMat.opacity = 0.42;
       sunPatchMat.opacity = 0.20;
+      sunBeamMat.opacity = 0.14;
     } else {
       if (scene.fog instanceof T.FogExp2) {
         scene.fog.color.set(0xf5f0e7);
         scene.fog.density = 0.012;
       }
-      scene.environmentIntensity = 0.40;
-      hemi.color.set(0xfcf7ee);
-      hemi.groundColor.set(0xb89f82);
-      hemi.intensity = 0.84;
-      sun.color.set(0xffecd0);
-      sun.intensity = 2.85;
-      sun.position.set(4.8, 8.4, 14.2);
-      bounce.color.set(0xd9e6f0);
-      bounce.intensity = 0.36;
-      warmCenter.intensity = 0.34;
-      warmArchive.intensity = 1.85;
-      warmArchiveRight.intensity = 1.85;
-      warmFelt.intensity = 0.36;
-      lampGlow.emissiveIntensity = 0.72;
-      coveGlow.emissiveIntensity = 0.86;
-      archiveLedGlow.emissiveIntensity = 1.85;
-      compassHaloMat.opacity = 0.28;
+      scene.environmentIntensity = 0.46;
+      hemi.color.set(0xfefbf5);
+      hemi.groundColor.set(0xc9b9a3);
+      hemi.intensity = 1.02;
+      sun.color.set(0xfff1d8);
+      sun.intensity = 3.05;
+      sun.position.set(4.8, 8.6, 14.2);
+      bounce.color.set(0xe0edf5);
+      bounce.intensity = 0.50;
+      warmCenter.visible = true;
+      warmCenter.intensity = 0.82;
+      warmArchive.intensity = 1.32;
+      warmFelt.visible = false;
+      lampGlow.emissiveIntensity = 1.35;
+      coveWash.opacity = 0.68;
+      archiveLedGlow.emissiveIntensity = 1.75;
+      ledWashMat.opacity = 0.80;
+      shelfShadeMat.opacity = 0.78;
+      ledHaloMat.opacity = 0.54;
+      compassHaloMat.opacity = 0.48;
       sunPatchMat.opacity = 0.26;
+      sunBeamMat.opacity = 0.22;
     }
   }
 
@@ -2319,16 +3260,342 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       );
     }
 
-    activity.update(snapshot.activity + snapshot.activityDetail, (ctx, w, h) => {
-      ctx.fillStyle = "#1a2623";
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(136, 178, 152, 0.35)";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(10, 10, w - 20, h - 20);
-      text(ctx, "见芽 OPC · 教室实况", 24, 42, 22, "#9ec9ad");
-      text(ctx, snapshot.activity, 24, 92, 30, "#f2f7f0", w - 48);
-      text(ctx, snapshot.activityDetail, 24, 134, 21, "#c4dacb", w - 48, 500);
-    });
+    const wrapTvLines = (
+      ctx: CanvasRenderingContext2D,
+      raw: string,
+      maxWidth: number,
+      maxLines: number,
+    ): string[] => {
+      const clean = (raw || "").replace(/\s+/g, " ").trim();
+      if (!clean) return [];
+      const lines: string[] = [];
+      let cur = "";
+      for (const ch of clean) {
+        const next = cur + ch;
+        if (ctx.measureText(next).width > maxWidth && cur) {
+          lines.push(cur);
+          cur = ch;
+          if (lines.length >= maxLines) break;
+        } else {
+          cur = next;
+        }
+      }
+      if (lines.length < maxLines && cur) lines.push(cur);
+      if (lines.length === maxLines && lines.join("").length < clean.length) {
+        lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + "…";
+      }
+      return lines;
+    };
+
+    const paintWallTv = (snap: SceneSnapshot, forceNonce = tvRenderNonce) => {
+      const feed = snap.data?.tv_feed;
+      const channel = snap.tvChannel || "radar";
+      const moments = feed?.moments || [];
+      const mIdx = moments.length ? ((snap.tvMomentIndex || 0) % moments.length + moments.length) % moments.length : 0;
+      const activeMoment = moments[mIdx] || null;
+      const photoUrl = channel === "moments" && activeMoment?.photo_url ? activeMoment.photo_url : "";
+
+      let loadedImg: HTMLImageElement | null = null;
+      if (photoUrl) {
+        const cached = tvImageCache.get(photoUrl);
+        if (cached instanceof HTMLImageElement) {
+          loadedImg = cached;
+        } else if (!cached) {
+          tvImageCache.set(photoUrl, "loading");
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => {
+            tvImageCache.set(photoUrl, img);
+            tvRenderNonce += 1;
+            if (lastTvSnapshot) paintWallTv(lastTvSnapshot, tvRenderNonce);
+          };
+          img.onerror = () => {
+            tvImageCache.set(photoUrl, "error");
+          };
+          img.src = photoUrl;
+        }
+      }
+
+      const keyParts = [
+        channel,
+        mIdx,
+        forceNonce,
+        feed?.day || "",
+        feed?.today_logged ?? -1,
+        feed?.alert_count ?? -1,
+        feed?.pending_observations ?? -1,
+        activeMoment?.id || "",
+        feed?.challenge?.id || "",
+        snap.activity,
+      ].join("|");
+
+      activity.update(keyParts, (ctx, w, h) => {
+        // Warm Nordic gallery screen canvas (#FAF8F3) harmonizing with sunlit walls & birch frame
+        ctx.fillStyle = "#faf8f3";
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle inner gallery hairline frame
+        ctx.strokeStyle = "#e1e7dd";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(12, 12, w - 24, h - 24, 18);
+        ctx.stroke();
+
+        // Top header bar
+        ctx.fillStyle = "#f0f5ed";
+        ctx.beginPath();
+        ctx.roundRect(14, 14, w - 28, 62, [16, 16, 0, 0]);
+        ctx.fill();
+
+        // Breathing sage dot + Brand header
+        ctx.fillStyle = "#2f5d46";
+        ctx.beginPath();
+        ctx.arc(42, 45, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#76b88e";
+        ctx.beginPath();
+        ctx.arc(42, 45, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        const chLabel =
+          channel === "radar"
+            ? "01 今日班况与照护温度雷达"
+            : channel === "moments"
+              ? "02 班级精彩瞬间展播"
+              : "03 回应性照护每日一练";
+        text(ctx, "氧气智慧屏", 62, 52, 22, "#234736", 150, 700);
+
+        // Active channel pill
+        ctx.fillStyle = "#2f5d46";
+        ctx.beginPath();
+        ctx.roundRect(198, 28, 290, 34, 17);
+        ctx.fill();
+        text(ctx, chLabel, 214, 51, 18, "#ffffff", 262, 650);
+
+        // Right date + 3-channel indicator dots
+        const dayLabel = feed?.day ? `${feed.day.slice(5).replace("-", "月")}日` : "今日现场";
+        text(ctx, dayLabel, w - 206, 51, 19, "#526a5d", 104, 600);
+        (["radar", "moments", "theater"] as const).forEach((id, idx) => {
+          ctx.fillStyle = channel === id ? "#2f5d46" : "#c7d4c9";
+          ctx.beginPath();
+          ctx.arc(w - 86 + idx * 22, 45, channel === id ? 6.5 : 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        if (channel === "radar") {
+          // 3 KPI tiles
+          const stats = [
+            {
+              label: "今日班况已录",
+              val: feed ? `${feed.today_logged}/${feed.total_children}` : "—",
+              bg: "#f3f8f1",
+              bd: "#d4e3d2",
+              fg: "#234b37",
+            },
+            {
+              label: "待审观察故事",
+              val: `${feed?.pending_observations ?? snap.pending ?? 0} 条`,
+              bg: "#faf5ea",
+              bd: "#e8dac0",
+              fg: "#7a5321",
+            },
+            {
+              label: "近7日连续异常关注",
+              val: `${feed?.alert_count ?? 0} 位`,
+              bg: (feed?.alert_count || 0) > 0 ? "#fff2ec" : "#f3f8f1",
+              bd: (feed?.alert_count || 0) > 0 ? "#f0c9ba" : "#d4e3d2",
+              fg: (feed?.alert_count || 0) > 0 ? "#b24224" : "#234b37",
+            },
+          ];
+          const tileW = (w - 88) / 3;
+          stats.forEach((st, i) => {
+            const x = 32 + i * (tileW + 12);
+            ctx.fillStyle = st.bg;
+            ctx.beginPath();
+            ctx.roundRect(x, 92, tileW, 92, 14);
+            ctx.fill();
+            ctx.strokeStyle = st.bd;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            text(ctx, st.label, x + 16, 122, 17, "#5a6e61", tileW - 28, 600);
+            text(ctx, st.val, x + 16, 166, 34, st.fg, tileW - 28, 750);
+          });
+
+          // Live continuous care alerts list
+          const alerts = feed?.alerts || [];
+          if (alerts.length > 0) {
+            text(ctx, "建议离园主动沟通 · 连续趋势提醒", 34, 218, 18, "#4b6456", w - 68, 650);
+            alerts.slice(0, 3).forEach((al, idx) => {
+              const y = 232 + idx * 54;
+              ctx.fillStyle = al.priority === "high" ? "#fff6f2" : "#f7faf5";
+              ctx.beginPath();
+              ctx.roundRect(32, y, w - 64, 46, 11);
+              ctx.fill();
+              ctx.strokeStyle = al.priority === "high" ? "#efc8b9" : "#dce6d9";
+              ctx.lineWidth = 1.6;
+              ctx.stroke();
+              // Left priority stripe
+              ctx.fillStyle = al.priority === "high" ? "#c95638" : "#c79246";
+              ctx.beginPath();
+              ctx.roundRect(32, y, 7, 46, [11, 0, 0, 11]);
+              ctx.fill();
+
+              text(ctx, al.child_name, 52, y + 30, 22, "#233c2e", 110, 750);
+              ctx.fillStyle = al.priority === "high" ? "#fde4db" : "#f7ead0";
+              ctx.beginPath();
+              ctx.roundRect(154, y + 10, 96, 26, 13);
+              ctx.fill();
+              text(
+                ctx,
+                al.priority === "high" ? "连续多日" : "今日关注",
+                166,
+                y + 29,
+                15,
+                al.priority === "high" ? "#a63b1f" : "#7e5314",
+                80,
+                700,
+              );
+              text(ctx, al.focus, 266, y + 30, 19, "#485f52", w - 314, 550);
+            });
+          } else {
+            ctx.fillStyle = "#f2f8f1";
+            ctx.beginPath();
+            ctx.roundRect(32, 206, w - 64, 170, 14);
+            ctx.fill();
+            text(ctx, "近 7 天全班进食、午睡与情绪节律平稳", 56, 272, 26, "#27533b", w - 112, 700);
+            text(ctx, `${snap.activity} · ${snap.activityDetail}`, 56, 322, 20, "#556c5e", w - 112, 500);
+          }
+
+          text(ctx, "点击大屏可切台 / 直达回应性照护雷达 ↗", 34, h - 26, 16, "#667c6e", w - 68, 600);
+        } else if (channel === "moments") {
+          if (activeMoment) {
+            // Left photo gallery card (52%)
+            const px = 32;
+            const py = 94;
+            const pw = 420;
+            const ph = 304;
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(px, py, pw, ph, 16);
+            ctx.clip();
+            if (loadedImg) {
+              const imgRatio = loadedImg.width / Math.max(1, loadedImg.height);
+              const boxRatio = pw / ph;
+              let sx = 0, sy = 0, sw = loadedImg.width, sh = loadedImg.height;
+              if (imgRatio > boxRatio) {
+                sw = loadedImg.height * boxRatio;
+                sx = (loadedImg.width - sw) / 2;
+              } else {
+                sh = loadedImg.width / boxRatio;
+                sy = (loadedImg.height - sh) / 2;
+              }
+              ctx.drawImage(loadedImg, sx, sy, sw, sh, px, py, pw, ph);
+            } else {
+              ctx.fillStyle = "#e6efe4";
+              ctx.fillRect(px, py, pw, ph);
+              text(ctx, "精彩瞬间加载中…", px + 115, py + 158, 22, "#4b6959", 220, 600);
+            }
+            ctx.restore();
+            ctx.strokeStyle = "#d9e3d5";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.roundRect(px, py, pw, ph, 16);
+            ctx.stroke();
+
+            // Right story caption & child quote (48%)
+            const rx = 474;
+            const rw = w - rx - 32;
+            ctx.fillStyle = "#e8f2e6";
+            ctx.beginPath();
+            ctx.roundRect(rx, 96, 122, 32, 16);
+            ctx.fill();
+            text(ctx, activeMoment.activity, rx + 16, 118, 17, "#27563d", 96, 700);
+            text(ctx, `${activeMoment.day}  ·  ${mIdx + 1}/${moments.length}`, rx + 136, 118, 17, "#63786a", 180, 600);
+
+            text(ctx, activeMoment.child_name, rx, 164, 24, "#3b674f", rw, 700);
+            ctx.font = '700 26px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+            const titleLines = wrapTvLines(ctx, `《${activeMoment.title}》`, rw, 2);
+            titleLines.forEach((ln, i) => text(ctx, ln, rx, 200 + i * 34, 25, "#1f3529", rw, 750));
+
+            // Warm quote box
+            const qy = 264;
+            ctx.fillStyle = "#f4f8f0";
+            ctx.beginPath();
+            ctx.roundRect(rx, qy, rw, 134, 14);
+            ctx.fill();
+            ctx.fillStyle = "#5c8c6c";
+            ctx.beginPath();
+            ctx.roundRect(rx, qy, 6, 134, [14, 0, 0, 14]);
+            ctx.fill();
+            ctx.font = '500 20px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+            const qLines = wrapTvLines(ctx, `“${activeMoment.quote}”`, rw - 32, 4);
+            qLines.forEach((ln, i) => text(ctx, ln, rx + 20, qy + 34 + i * 28, 19, "#365142", rw - 32, 550));
+          } else {
+            text(ctx, "确认一条带照片的观察记录，精彩瞬间将在此轮播展播", 44, 230, 24, "#4b6456", w - 88, 600);
+          }
+          text(ctx, "点击大屏可切换瞬间照片或直达学习故事 ↗", 34, h - 26, 16, "#667c6e", w - 68, 600);
+        } else {
+          // Channel 3: Daily Hangzhou Responsive-Care Interactive Challenge
+          const ch = feed?.challenge;
+          ctx.fillStyle = "#f2f7ef";
+          ctx.beginPath();
+          ctx.roundRect(32, 92, w - 64, 306, 16);
+          ctx.fill();
+          ctx.strokeStyle = "#d3e2d0";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          if (ch) {
+            ctx.fillStyle = "#2f5d46";
+            ctx.beginPath();
+            ctx.roundRect(54, 112, 188, 32, 16);
+            ctx.fill();
+            text(ctx, ch.code, 68, 134, 17, "#ffffff", 164, 700);
+
+            ctx.fillStyle = "#e6efe9";
+            ctx.beginPath();
+            ctx.roundRect(254, 112, 128, 32, 16);
+            ctx.fill();
+            text(ctx, ch.scene, 270, 134, 17, "#2d5740", 104, 650);
+
+            ctx.font = '750 27px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+            const headLines = wrapTvLines(ctx, ch.title, w - 108, 2);
+            headLines.forEach((ln, i) => text(ctx, ln, 54, 184 + i * 36, 26, "#1f372a", w - 108, 750));
+
+            ctx.font = '500 20px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+            const cueLines = wrapTvLines(ctx, `现场信号：${ch.behavior_cue}`, w - 108, 2);
+            cueLines.forEach((ln, i) => text(ctx, ln, 54, 260 + i * 30, 19, "#465e50", w - 108, 550));
+
+            // 3-step game progression chips
+            const steps = ["① 找非语言线索", "② 意图解码", "③ 失败 vs 成功对照"];
+            steps.forEach((st, idx) => {
+              const sx = 54 + idx * 204;
+              ctx.fillStyle = "#ffffff";
+              ctx.beginPath();
+              ctx.roundRect(sx, 330, 192, 42, 12);
+              ctx.fill();
+              ctx.strokeStyle = "#cfe0cd";
+              ctx.lineWidth = 1.6;
+              ctx.stroke();
+              text(ctx, st, sx + 16, 358, 17, "#2c5740", 164, 650);
+            });
+
+            // CTA pill bottom right
+            ctx.fillStyle = "#2f5d46";
+            ctx.beginPath();
+            ctx.roundRect(w - 220, 330, 168, 42, 21);
+            ctx.fill();
+            text(ctx, "点击开始演练 ▸", w - 202, 358, 18, "#ffffff", 140, 700);
+          } else {
+            text(ctx, "每日一练 · 回应性照护情境演练", 54, 210, 26, "#234736", w - 108, 700);
+          }
+          text(ctx, "融汇西湖区《胜任力指引》 · 点击大屏查看对照或进入完整演练 ↗", 34, h - 26, 16, "#667c6e", w - 68, 600);
+        }
+      });
+    };
+
+    lastTvSnapshot = snapshot;
+    paintWallTv(snapshot);
 
     // Update Felt Wall Monthly Theme Banner (soft rounded linen plaque harmonious with wool felt!)
     const themeTitle = (snapshot.monthTheme ?? data?.month_theme ?? "").trim();
@@ -2465,35 +3732,216 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     });
 
     const windowText = snapshot.windowLabel || "近30天";
-    centerDisk.update(`${windowText}|${data?.window_total}`, (ctx, w) => {
-      ctx.textAlign = "center";
-      text(ctx, windowText, w / 2, 43, 30, "#365445", 215);
-      text(ctx, data ? `${data.window_total} 条` : "—", w / 2, 104, 46, "#284536", 215);
-    });
+    const sectorsList = data?.sectors || [];
+    const totalObs = sectorsList.reduce((acc, s) => acc + Math.max(0, s.count || 0), 0);
+    const compassSig = `${windowText}|${totalObs}|${sectorsList.map((s) => `${s.id}:${s.count}:${s.name}:${s.color}`).join(",")}`;
 
-    wedges.forEach(({ tile, numeral }, i) => {
-      const sector = data?.sectors[i];
-      tile.material.color.set(sector?.color ?? "#d5c6ae");
-      if (sector) dataTargets.set(tile, { kind: "sector", id: sector.id });
-      else dataTargets.set(tile, { kind: "place", id: "coverage" });
-      numeral.update(String(sector?.count), (ctx, w) => {
-        ctx.textAlign = "center";
-        ctx.fillStyle = "rgba(255, 253, 246, 0.94)";
+    compassDialSurface.update(compassSig, (ctx, w, h) => {
+      const cx = w / 2;
+      const cy = h / 2;
+      const outerR = 472;
+      const ringOuterR = 408;
+      const ringInnerR = 186;
+
+      // 1) Tactile warm museum ivory-linen radial dial plate
+      const bgGrad = ctx.createRadialGradient(cx, cy - 40, 40, cx, cy, outerR);
+      bgGrad.addColorStop(0, "#fdfbf5");
+      bgGrad.addColorStop(0.72, "#f5efe2");
+      bgGrad.addColorStop(1, "#e8dec9");
+      ctx.fillStyle = bgGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR + 40, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2) Fine precision champagne-brass outer compass degree ticks (36 ticks)
+      for (let t = 0; t < 36; t++) {
+        const a = -Math.PI / 2 + (t * Math.PI * 2) / 36;
+        const major = t % 3 === 0;
+        const r0 = major ? 426 : 436;
+        const r1 = 456;
+        ctx.strokeStyle = major ? "rgba(154, 124, 76, 0.72)" : "rgba(176, 150, 108, 0.42)";
+        ctx.lineWidth = major ? 3.5 : 2;
         ctx.beginPath();
-        ctx.ellipse(w / 2, 71, 74, 47, 0, 0, Math.PI * 2);
-        ctx.fill();
-        text(ctx, String(sector?.count ?? "—"), w / 2, 92, 60, "#2c493a", 124);
+        ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        ctx.stroke();
+      }
+
+      // Subtle inner recessed linen track ring
+      ctx.strokeStyle = "rgba(182, 160, 126, 0.35)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringOuterR + 10, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 3) Compute TRUE DATA-PROPORTIONAL angular spans!
+      // Non-zero sectors take exact proportional share; 0-record blind spots get a slender 4.5% dashed track so teachers spot gaps immediately!
+      const items = sectorsList.length
+        ? sectorsList
+        : [
+            { id: 1, name: "健康运动", color: "#d5936a", count: 0 },
+            { id: 2, name: "语言表达", color: "#e2b775", count: 0 },
+            { id: 3, name: "社会交往", color: "#8ca684", count: 0 },
+            { id: 4, name: "科学探究", color: "#83a4a4", count: 0 },
+            { id: 5, name: "艺术创造", color: "#8c95b4", count: 0 },
+            { id: 6, name: "生活自理", color: "#b08b9f", count: 0 },
+          ];
+      const zeroSlots = items.filter((s) => (s.count || 0) <= 0).length;
+      const ZERO_SLICE_RAD = totalObs > 0 ? Math.min(0.24, (Math.PI * 2 * 0.24) / Math.max(1, zeroSlots)) : (Math.PI * 2) / items.length;
+      const availRad = totalObs > 0 ? Math.PI * 2 - zeroSlots * ZERO_SLICE_RAD : 0;
+
+      const hitSlices: { id: number; startAngle: number; sweepAngle: number }[] = [];
+      let cursor = 0; // clockwise radians from 12 o'clock
+
+      items.forEach((sec, idx) => {
+        const cnt = Math.max(0, sec.count || 0);
+        const sweep = totalObs > 0 ? (cnt > 0 ? (cnt / totalObs) * availRad : ZERO_SLICE_RAD) : (Math.PI * 2) / items.length;
+        const startC = cursor;
+        const endC = cursor + sweep;
+        cursor = endC;
+
+        hitSlices.push({ id: sec.id, startAngle: startC, sweepAngle: sweep });
+
+        const a0 = -Math.PI / 2 + startC;
+        const a1 = -Math.PI / 2 + endC;
+        const mid = (a0 + a1) / 2;
+        const pct = totalObs > 0 ? Math.round((cnt / totalObs) * 100) : 0;
+        const baseHex = sec.color || `#${compassColors[idx % compassColors.length].toString(16).padStart(6, "0")}`;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringOuterR, a0, a1);
+        ctx.arc(cx, cy, ringInnerR, a1, a0, true);
+        ctx.closePath();
+
+        if (cnt > 0) {
+          // Sculpted botanical satin gradient giving real material depth to each proportional sector
+          const gx = cx + Math.cos(mid) * 290;
+          const gy = cy + Math.sin(mid) * 290;
+          const grad = ctx.createRadialGradient(cx, cy, ringInnerR - 20, gx, gy, ringOuterR);
+          grad.addColorStop(0, baseHex);
+          grad.addColorStop(1, baseHex);
+          ctx.fillStyle = grad;
+          ctx.fill();
+          // Soft highlight glaze on outer bevel of slice
+          ctx.strokeStyle = "rgba(255, 252, 245, 0.88)";
+          ctx.lineWidth = 6;
+          ctx.stroke();
+        } else {
+          // Blind-spot sector (0 records): subtle recessed pale linen track with dashed amber-taupe indicator
+          ctx.fillStyle = "rgba(225, 215, 198, 0.56)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(176, 152, 118, 0.65)";
+          ctx.lineWidth = 3;
+          ctx.setLineDash([9, 7]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+
+        // Crisp readable typography placed cleanly at the proportional slice centroid
+        const shortName = (sec.name || `领域${idx + 1}`).replace(/与|及/g, "").slice(0, 4);
+        const labelR = sweep >= 0.48 ? (ringInnerR + ringOuterR) * 0.50 : ringOuterR - 48;
+        const lx = cx + Math.cos(mid) * labelR;
+        const ly = cy + Math.sin(mid) * labelR;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (cnt > 0 && sweep >= 0.42) {
+          ctx.fillStyle = "#ffffff";
+          ctx.shadowColor = "rgba(32, 42, 34, 0.36)";
+          ctx.shadowBlur = 8;
+          ctx.font = '700 32px "PingFang SC", "Hiragino Sans GB", sans-serif';
+          ctx.fillText(shortName, lx, ly - 24);
+          ctx.font = '800 42px "SF Pro Display", -apple-system, sans-serif';
+          ctx.fillText(`${pct}%`, lx, ly + 16);
+          ctx.font = '600 22px "PingFang SC", sans-serif';
+          ctx.fillStyle = "rgba(255, 253, 247, 0.92)";
+          ctx.fillText(`${cnt}条`, lx, ly + 48);
+          ctx.shadowBlur = 0;
+        } else {
+          // Compact pill badge for narrow or 0-record blind-spot slices so labels never collide!
+          const pillW = cnt > 0 ? 116 : 96;
+          const pillH = cnt > 0 ? 58 : 48;
+          ctx.fillStyle = cnt > 0 ? "rgba(252, 249, 242, 0.96)" : "rgba(248, 242, 232, 0.94)";
+          ctx.beginPath();
+          ctx.roundRect(lx - pillW / 2, ly - pillH / 2, pillW, pillH, 14);
+          ctx.fill();
+          ctx.strokeStyle = cnt > 0 ? baseHex : "#b89f78";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.fillStyle = cnt > 0 ? "#243b2e" : "#7a664c";
+          ctx.font = '700 21px "PingFang SC", sans-serif';
+          ctx.fillText(shortName, lx, ly - (cnt > 0 ? 11 : 9));
+          ctx.font = '700 20px "SF Pro Display", sans-serif';
+          ctx.fillStyle = cnt > 0 ? "#2d5740" : "#9c7e54";
+          ctx.fillText(cnt > 0 ? `${pct}%·${cnt}` : "0条 待补", lx, ly + (cnt > 0 ? 14 : 11));
+        }
       });
+
+      // 4) Central ivory museum medallion with real educational Balance Index (均衡度) / Blind-spot insight!
+      ctx.fillStyle = "#faf7f0";
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringInnerR - 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#cfb27b";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Normalized Shannon entropy across 6 sectors -> genuine 0-100% Developmental Balance Score!
+      let balancePct = 0;
+      if (totalObs > 0 && items.length > 1) {
+        let entropy = 0;
+        for (const s of items) {
+          const p = (s.count || 0) / totalObs;
+          if (p > 0) entropy -= p * Math.log(p);
+        }
+        balancePct = Math.round((entropy / Math.log(items.length)) * 100);
+      }
+      const zeroSec = items.find((s) => (s.count || 0) <= 0);
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#7a684e";
+      ctx.font = '600 23px "PingFang SC", sans-serif';
+      ctx.fillText("教师观察视角覆盖", cx, cy - 86);
+
+      ctx.fillStyle = "#1f3e2f";
+      ctx.font = '800 64px "SF Pro Display", "PingFang SC", sans-serif';
+      ctx.fillText(data ? `${totalObs} 条` : "—", cx, cy - 16);
+
+      ctx.fillStyle = "#5b7162";
+      ctx.font = '600 22px "PingFang SC", sans-serif';
+      ctx.fillText(`${windowText} · 发现未及角落`, cx, cy + 38);
+
+      // Meaningful actionable insight pill at bottom of center dial
+      const insightText =
+        totalObs === 0
+          ? "待记录观察证据"
+          : zeroSec
+            ? `视角待补 · ${(zeroSec.name || "").slice(0, 4)} 0条`
+            : `观察覆盖均衡 ${balancePct}%`;
+      const pillBg = zeroSec && totalObs > 0 ? "#fbe9dc" : "#e6f2e8";
+      const pillFg = zeroSec && totalObs > 0 ? "#9c4b23" : "#24573d";
+      ctx.fillStyle = pillBg;
+      ctx.beginPath();
+      ctx.roundRect(cx - 124, cy + 68, 248, 44, 22);
+      ctx.fill();
+      ctx.fillStyle = pillFg;
+      ctx.font = '700 22px "PingFang SC", sans-serif';
+      ctx.fillText(insightText, cx, cy + 91);
+
+      rebuildCompassHits(hitSlices);
     });
 
-    archiveInfo.update(String(data?.children_archives?.length), (ctx, w, h) => {
-      ctx.fillStyle = "#f9f4ea";
+    archiveInfo.update("幼儿档案室", (ctx, w, h) => {
+      ctx.fillStyle = "#faf6ee";
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(207, 176, 119, 0.82)";
+      ctx.strokeStyle = "rgba(214, 183, 125, 0.85)";
       ctx.lineWidth = 3;
       ctx.strokeRect(5, 5, w - 10, h - 10);
       ctx.textAlign = "center";
-      text(ctx, `幼儿成长档案室 · ${data?.children_archives?.length ?? 0} 盒`, w / 2, 55, 25, "#224e3b", w - 32, 700);
+      text(ctx, "幼儿档案室", w / 2, 57, 30, "#244e3c", w - 32, 700);
     });
 
     const children = data?.children_archives || [];
@@ -2538,11 +3986,14 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       if (first) slot.start = animateChanges ? now : 0;
       dataTargets.set(slot.group, { kind: "child-archive", id: record.id });
       slot.label.update(record.id + record.count + record.name, (ctx, w, h) => {
-        ctx.fillStyle = "#faf6ee";
+        ctx.fillStyle = "#faf7f0";
         ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#dfd5c3";
+        ctx.lineWidth = 6;
+        ctx.strokeRect(3, 3, w - 6, h - 6);
         ctx.textAlign = "center";
-        text(ctx, record.name, w / 2, 64, 36, "#324c3e", 215);
-        text(ctx, record.available ? `${record.count} 条观察` : "授权待确认", w / 2, 115, 27, "#587364", 215);
+        text(ctx, record.name, w / 2, 62, 38, "#2c493a", 198, 700);
+        text(ctx, record.available ? `${record.count} 条观察` : "授权待确认", w / 2, 108, 25, "#5a7464", 198, 600);
       });
     });
     syncArchiveRadar();
@@ -2574,6 +4025,11 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       slot.radarOffset += reduced ? targetRadar - slot.radarOffset : (targetRadar - slot.radarOffset) * 0.16;
       slot.group.position.z = slot.home + pop + slot.hoverOffset + slot.radarOffset;
       slot.group.rotation.y = reduced ? 0 : Math.sin(t * Math.PI) * 0.10 + slot.hoverOffset * 0.18;
+    }
+    for (const tSlot of teacherSlots) {
+      const targetHover = hoveredArchiveId === `teacher:${tSlot.id}` ? 0.14 : 0;
+      tSlot.hoverOffset += reduced ? targetHover - tSlot.hoverOffset : (targetHover - tSlot.hoverOffset) * 0.22;
+      tSlot.group.position.z = tSlot.home + tSlot.hoverOffset;
     }
 
     // Gentle breathing pulse on Heatmap / Social / Layout Edit overlays
@@ -2636,6 +4092,8 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   }
 
   function dispose() {
+    glbAbort.abort();
+    for (const actor of actors.values()) actor.glbAnim?.dispose();
     clearSocialArcs();
     const seen = new Set<T.BufferGeometry>();
     scene.traverse((node) => {
@@ -2644,29 +4102,40 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
         node.geometry.dispose();
       }
     });
-    for (const extraGeo of [attentionRadarGeo, heatHaloGeo, socialNodeGeo]) {
+    for (const extraGeo of [attentionRadarGeo, heatHaloGeo, socialNodeGeo, buddyHitGeo, roundTableHitGeo, workstationHitGeo]) {
       if (!seen.has(extraGeo)) extraGeo.dispose();
     }
     materials.forEach((material) => material.dispose());
-    gardenFinishes.forEach((material) => material.dispose());
+    garden.dispose();
+    playground.dispose();
     for (const overlay of zoneHeatMeshes.values()) overlay.mat.dispose();
     for (const ringObj of zoneEditRings.values()) ringObj.mat.dispose();
     for (const material of [
       woodFinish,
       floorFinish,
       walnutFloorFinish,
+      archiveLinenMat,
       corkFinish,
+      boucleSageMat,
+      boucleCreamMat,
+      circleRugMat,
+      playMatMat,
       notebookPaper,
-      daylight,
+      verandaFinish,
       glass,
       glassGlint,
       lampGlow,
-      coveGlow,
+      coveWash,
       archiveLedGlow,
+      ledChannelMat,
+      ledWashMat,
+      shelfShadeMat,
+      ledHaloMat,
       amberOrbMat,
       ceilingFinish,
       compassHaloMat,
       sunPatchMat,
+      sunBeamMat,
       walkRingMat,
       feltShadowMat,
       ghostRingMat,
@@ -2675,6 +4144,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
       socialNodeMat,
       roundtableSpeakerMat,
       roundtableTableMat,
+      hitProxyMat,
     ]) {
       material.dispose();
     }
@@ -2688,18 +4158,29 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     }
     for (const texture of [
       oak,
+      oakBumpTex,
+      oakRoughTex,
       walnutTex,
+      archiveLinenTex,
       cork,
+      corkBumpTex,
+      boucleBumpTex,
+      sunbeamTex,
+      circleRugTex,
+      playMatTex,
       paper,
+      ledWashTex,
+      shelfShadeTex,
+      haloTex,
       heatHaloMap,
-      gardenTextures.morning,
-      gardenTextures.afternoon,
-      gardenTextures.evening,
+      gardenGrassTex,
+      lawnGrassTex,
+      coveTex,
     ]) {
       texture.dispose();
     }
     for (const surface of surfaces) surface.dispose();
-    for (const { tile } of wedges) tile.material.dispose();
+    for (const geo of compassHitGeos) geo.dispose();
     shadowMat.dispose();
     shadowMap.dispose();
     sun.shadow.dispose();
@@ -2719,6 +4200,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     zoneGroups,
     route,
     moveFree,
+    playground,
     animate,
     packet,
     target,
@@ -2739,6 +4221,7 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     triggerWalkRing,
     getRoundtableSeat,
     setRoundtableState,
+    consumeShadowDirty,
     dispose,
   };
 }

@@ -417,7 +417,7 @@ export function DailyWorkbench({
           <section className="panel daily-capture">
             <div className="daily-section-head">
               <div>
-                <span className="eyebrow">A DAY IN OUR CLASSROOM</span>
+                <span className="eyebrow">班级一日生活</span>
                 <h2>把今天发生的事，先记下来</h2>
                 <p>说出具体孩子和实际情况，整理后逐项核对。</p>
               </div>
@@ -714,7 +714,7 @@ export function DailyWorkbench({
         <>
           <section className="panel connection-panel">
             <div>
-              <span className="eyebrow">YOUR DINGTALK CONNECTION</span>
+              <span className="eyebrow">钉钉连接</span>
               <h2>
                 <ShieldCheck size={22} />
                 本人钉钉连接

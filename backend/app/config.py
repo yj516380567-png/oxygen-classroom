@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     dingtalk_app_key: str = ""
     dingtalk_app_secret: str = ""
     dingtalk_agent_id: str = ""
+    dingtalk_class_departments: str = "{}"
     ai_mode: str = "assisted"
     agent_engine: str = "codex"
     codex_binary: str = ""
@@ -28,6 +29,7 @@ class Settings(BaseSettings):
     codex_notice_model: str = "gpt-6.2-sol"
     codex_guidance_model: str = "gpt-6.2-sol"
     codex_timeout: int = 300
+    parent_tour_voice_path: Path = Path(".runtime/parent-tour-voice")
     office_sample: bool = False
     text_provider: str = "dashscope"
     vision_provider: str = "dashscope"
@@ -38,6 +40,7 @@ class Settings(BaseSettings):
     embedding_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     dws_binary: str = "dws"
     dws_state_path: Path = Path(".runtime/dingtalk")
+    dingtalk_sync_bindings_path: Path = Path(".runtime/dingtalk-sync-bindings.json")
     classroom_assets_path: Path = Path("backend/classroom-assets")
     local_admin_id: str = "miya-local-admin"
     doc_converter: str = ""

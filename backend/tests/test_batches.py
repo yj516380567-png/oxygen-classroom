@@ -828,6 +828,7 @@ def test_complete_video_runs_without_names_and_resumes_unfinished_windows(client
     video=tmp_path/'isolated-full-video.mp4'
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=red:size=160x120:rate=4',
                     '-t','52','-pix_fmt','yuv420p',str(video)],check=True)
+    monkeypatch.setenv('VIDEO_SHARD_WORKERS', '1')
     monkeypatch.setattr(batch_vision,'detect',lambda image:([],[]))
     calls=[]
     prepare_fixture=batch_vision.prepare

@@ -1,10 +1,10 @@
-import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
-import type { LightingMood } from "./officeData";
+import { CanvasTexture, NoColorSpace, RepeatWrapping, SRGBColorSpace } from "three";
 
 function paintedTexture(
   width: number,
   height: number,
   draw: (context: CanvasRenderingContext2D) => void,
+  linear = false,
 ) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -13,7 +13,7 @@ function paintedTexture(
   if (!context) throw new Error("Scene textures are unavailable");
   draw(context);
   const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
+  texture.colorSpace = linear ? NoColorSpace : SRGBColorSpace;
   return texture;
 }
 
@@ -24,17 +24,17 @@ function grainRandom(seed: number) {
   };
 }
 
-/** Direction A warm honey-oak grain for sunlit studio floorboards and low architectural tables. */
+/** Sunlit pale Scandinavian birch-oak floorboards matching the approved Oxygen Classroom render! */
 export function oakGrain() {
   const texture = paintedTexture(512, 256, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, 512, 256);
-    grad.addColorStop(0, "#e2cca9");
-    grad.addColorStop(0.45, "#d6bc95");
-    grad.addColorStop(1, "#dfc6a1");
+    grad.addColorStop(0, "#efe6d7");
+    grad.addColorStop(0.48, "#e6dac6");
+    grad.addColorStop(1, "#ece2d1");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
     const random = grainRandom(96);
-    // Subtle organic wood cathedral rings & fine brushed fibers
+    // Subtle organic wood cathedral rings & fine pale ash fibers
     for (let line = 0; line < 260; line++) {
       const y = random() * 256;
       const x = random() * 400;
@@ -50,15 +50,15 @@ export function oakGrain() {
       );
       ctx.strokeStyle =
         line % 5 === 0
-          ? "rgba(142, 104, 68, 0.26)"
+          ? "rgba(148, 128, 102, 0.22)"
           : line % 3 === 0
-            ? "rgba(166, 129, 92, 0.16)"
-            : "rgba(255, 244, 224, 0.14)";
+            ? "rgba(168, 149, 124, 0.14)"
+            : "rgba(255, 250, 240, 0.16)";
       ctx.lineWidth = 0.4 + random() * 0.95;
       ctx.stroke();
     }
     for (let pore = 0; pore < 750; pore++) {
-      ctx.fillStyle = "rgba(128, 92, 58, 0.10)";
+      ctx.fillStyle = "rgba(136, 118, 94, 0.09)";
       ctx.fillRect(random() * 512, random() * 256, 2.5 + random() * 7, 0.75);
     }
   });
@@ -104,32 +104,59 @@ export function walnutHerringbone() {
   return texture;
 }
 
-/** Refined architectural acoustic oatmeal-taupe wool felt for the continuous right wave wall. */
+/** Tactile medium-warm woven oatmeal-taupe linen backing for the 2900K Archive Gallery shelves. */
+export function archiveLinenGrain() {
+  const texture = paintedTexture(512, 512, (ctx) => {
+    ctx.fillStyle = "#c3b096";
+    ctx.fillRect(0, 0, 512, 512);
+    const random = grainRandom(733);
+    // Crisp fine horizontal weft + vertical warp linen weave threads
+    for (let y = 0; y < 512; y += 3) {
+      ctx.fillStyle = y % 6 === 0 ? "rgba(255, 250, 240, 0.085)" : "rgba(118, 98, 76, 0.075)";
+      ctx.fillRect(0, y, 512, 1.5);
+    }
+    for (let x = 0; x < 512; x += 4) {
+      ctx.fillStyle = x % 8 === 0 ? "rgba(255, 250, 240, 0.065)" : "rgba(112, 92, 70, 0.065)";
+      ctx.fillRect(x, 0, 1.5, 512);
+    }
+    // Subtle organic slub flecks for authentic Belgian bookcloth / woven linen warmth
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255, 250, 242, 0.06)" : "rgba(98, 80, 60, 0.07)";
+      ctx.fillRect(random() * 512, random() * 512, 2 + random() * 8, 1.2);
+    }
+  });
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(1.6, 2.2);
+  return texture;
+}
+
+/** Airy warm oatmeal-linen acoustic wool felt calibrated to the sunlit Oxygen Classroom render. */
 export function corkGrain() {
   const texture = paintedTexture(512, 320, (ctx) => {
     const base = ctx.createLinearGradient(0, 0, 512, 320);
-    base.addColorStop(0, "#c5b9a8");
-    base.addColorStop(0.5, "#b8aa97");
-    base.addColorStop(1, "#c1b4a2");
+    base.addColorStop(0, "#ded4c3");
+    base.addColorStop(0.5, "#d4c8b5");
+    base.addColorStop(1, "#dbd0bf");
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, 512, 320);
     const random = grainRandom(181);
     // Delicate architectural vertical weave shadow lines
     for (let x = 0; x < 512; x += 6) {
-      ctx.fillStyle = x % 12 === 0 ? "rgba(246, 240, 232, 0.08)" : "rgba(122, 108, 92, 0.05)";
+      ctx.fillStyle = x % 12 === 0 ? "rgba(255, 252, 245, 0.12)" : "rgba(156, 140, 120, 0.06)";
       ctx.fillRect(x, 0, 1.2, 320);
     }
-    // Fine heathered wool-felt fibers
+    // Fine heathered oatmeal-linen wool-felt fibers
     for (let i = 0; i < 8200; i++) {
       const x = random() * 512;
       const y = random() * 320;
       const len = 1.8 + random() * 4.4;
       const angle = random() * Math.PI;
       ctx.strokeStyle = [
-        "rgba(244, 237, 227, 0.26)",
-        "rgba(130, 114, 98, 0.18)",
-        "rgba(214, 202, 186, 0.22)",
-        "rgba(154, 138, 122, 0.16)",
+        "rgba(252, 248, 240, 0.30)",
+        "rgba(164, 148, 128, 0.16)",
+        "rgba(232, 222, 206, 0.24)",
+        "rgba(182, 166, 146, 0.14)",
       ][i % 4];
       ctx.lineWidth = 0.6;
       ctx.beginPath();
@@ -156,100 +183,220 @@ export function paperGrain() {
   });
 }
 
-/** Serene Nordic courtyard sky backdrop tailored to living time-of-day moods. */
-export function gardenView(mood: LightingMood = "afternoon") {
-  return paintedTexture(1024, 448, (ctx) => {
-    const random = grainRandom(321);
-    const sky = ctx.createLinearGradient(0, 0, 0, 395);
-    if (mood === "evening") {
-      sky.addColorStop(0, "#182842");
-      sky.addColorStop(0.45, "#284163");
-      sky.addColorStop(0.78, "#4b627b");
-      sky.addColorStop(1, "#7b7876");
-    } else if (mood === "morning") {
-      sky.addColorStop(0, "#b8d9ee");
-      sky.addColorStop(0.55, "#deedf4");
-      sky.addColorStop(1, "#f4f6ee");
-    } else {
-      sky.addColorStop(0, "#c8dfeb");
-      sky.addColorStop(0.48, "#e6efe8");
-      sky.addColorStop(0.84, "#f7efe0");
-      sky.addColorStop(1, "#f6e8d2");
-    }
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, 1024, 448);
-
-    const cloudColor =
-      mood === "evening"
-        ? "rgba(128, 152, 184, 0.18)"
-        : mood === "morning"
-          ? "rgba(255, 255, 255, 0.65)"
-          : "rgba(255, 250, 238, 0.68)";
-    for (const [cx, cy, scale] of [
-      [175, 118, 1.05],
-      [480, 108, 1.3],
-      [810, 128, 1.02],
-    ]) {
-      ctx.fillStyle = cloudColor;
-      for (let i = 0; i < 5; i++) {
-        ctx.beginPath();
-        ctx.ellipse(
-          cx + (i - 2) * 34 * scale,
-          cy - (i % 2) * 7 * scale,
-          (42 + (i % 2) * 14) * scale,
-          (14 + (i % 3) * 5) * scale,
-          0,
-          0,
-          Math.PI * 2,
-        );
-        ctx.fill();
+/** Tactile linear bump map for honey-oak floorboards (plank micro-bevels + brushed wood fibers). */
+export function oakBump() {
+  const texture = paintedTexture(
+    512,
+    256,
+    (ctx) => {
+      ctx.fillStyle = "#888888";
+      ctx.fillRect(0, 0, 512, 256);
+      const random = grainRandom(211);
+      // Horizontal plank seams + subtle staggered end joints
+      for (let row = 0; row < 4; row++) {
+        const y = row * 64;
+        ctx.fillStyle = "#484848";
+        ctx.fillRect(0, y, 512, 2.2);
+        ctx.fillStyle = "#9d9d9d";
+        ctx.fillRect(0, y + 2.2, 512, 1.2);
+        const jointX = (row * 168 + 82) % 512;
+        ctx.fillStyle = "#525252";
+        ctx.fillRect(jointX, y, 2, 64);
       }
-    }
-
-    const hillPalette =
-      mood === "evening"
-        ? ["#243439", "#2a3b3e", "#324545"]
-        : mood === "morning"
-          ? ["#c5d5bf", "#cddcc7", "#d8e3d1"]
-          : ["#cfd7c2", "#d8dec8", "#e2e5d3"];
-    ctx.fillStyle = hillPalette[0];
-    ctx.fillRect(0, 348, 1024, 100);
-    for (let hill = 0; hill < 6; hill++) {
-      ctx.fillStyle = hillPalette[hill % 3];
-      ctx.beginPath();
-      ctx.ellipse(hill * 208, 362, 180, 48, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const leafPalette =
-      mood === "evening"
-        ? ["rgba(38,58,56,0.75)", "rgba(48,71,67,0.65)", "rgba(32,49,50,0.78)"]
-        : mood === "morning"
-          ? ["rgba(145,176,138,0.58)", "rgba(166,192,150,0.52)", "rgba(128,162,130,0.48)"]
-          : ["rgba(154,178,136,0.58)", "rgba(176,192,148,0.54)", "rgba(136,162,126,0.46)"];
-    for (let tree = 0; tree < 22; tree++) {
-      const x = 18 + tree * 47 + random() * 18;
-      const y = 262 + random() * 48;
-      ctx.strokeStyle = mood === "evening" ? "rgba(44,50,56,0.5)" : "rgba(138,128,110,0.38)";
-      ctx.lineWidth = 1.4 + random() * 1.8;
-      ctx.beginPath();
-      ctx.moveTo(x, 362);
-      ctx.quadraticCurveTo(x + 4, y + 48, x - 2, y + 10);
-      ctx.stroke();
-      for (let leaf = 0; leaf < 18; leaf++) {
-        ctx.fillStyle = leafPalette[leaf % leafPalette.length];
+      for (let i = 0; i < 420; i++) {
+        const y = random() * 256;
+        const x = random() * 440;
+        ctx.strokeStyle = i % 2 === 0 ? "rgba(255,255,255,0.16)" : "rgba(40,40,40,0.18)";
+        ctx.lineWidth = 0.5 + random() * 1.1;
         ctx.beginPath();
-        ctx.ellipse(
-          x + (random() - 0.5) * 64,
-          y + (random() - 0.35) * 52,
-          8 + random() * 16,
-          6 + random() * 12,
-          random() * Math.PI,
-          0,
-          Math.PI * 2,
-        );
-        ctx.fill();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 36 + random() * 110, y + (random() - 0.5) * 2.2);
+        ctx.stroke();
+      }
+    },
+    true,
+  );
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  return texture;
+}
+
+/** Matching linear roughness map for satin-waxed oak planks (duller seams/pores, silky fibers). */
+export function oakRoughness() {
+  const texture = paintedTexture(
+    512,
+    256,
+    (ctx) => {
+      ctx.fillStyle = "#767676";
+      ctx.fillRect(0, 0, 512, 256);
+      const random = grainRandom(519);
+      for (let row = 0; row < 4; row++) {
+        const y = row * 64;
+        ctx.fillStyle = "#d0d0d0";
+        ctx.fillRect(0, y, 512, 3);
+      }
+      for (let i = 0; i < 360; i++) {
+        ctx.fillStyle = i % 3 === 0 ? "rgba(210,210,210,0.22)" : "rgba(92,92,92,0.18)";
+        ctx.fillRect(random() * 512, random() * 256, 18 + random() * 72, 1 + random() * 2);
+      }
+    },
+    true,
+  );
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  return texture;
+}
+
+/** Tactile linear bump map for architectural acoustic wool felt wave walls. */
+export function feltBump() {
+  const texture = paintedTexture(
+    512,
+    320,
+    (ctx) => {
+      ctx.fillStyle = "#808080";
+      ctx.fillRect(0, 0, 512, 320);
+      const random = grainRandom(733);
+      for (let x = 0; x < 512; x += 6) {
+        ctx.fillStyle = x % 12 === 0 ? "#9c9c9c" : "#6b6b6b";
+        ctx.fillRect(x, 0, 1.5, 320);
+      }
+      for (let i = 0; i < 6500; i++) {
+        const x = random() * 512;
+        const y = random() * 320;
+        ctx.fillStyle = i % 2 === 0 ? "rgba(235,235,235,0.22)" : "rgba(55,55,55,0.22)";
+        ctx.fillRect(x, y, 1.6 + random() * 2.4, 1.2 + random() * 2.0);
+      }
+    },
+    true,
+  );
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  return texture;
+}
+
+/** Cozy woven bouclé fabric bump map for reading & lounge armchairs. */
+export function boucleBump() {
+  const texture = paintedTexture(
+    256,
+    256,
+    (ctx) => {
+      ctx.fillStyle = "#808080";
+      ctx.fillRect(0, 0, 256, 256);
+      const random = grainRandom(907);
+      for (let y = 0; y < 256; y += 6) {
+        for (let x = 0; x < 256; x += 6) {
+          const shade = 104 + Math.floor(random() * 56);
+          ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+          ctx.beginPath();
+          ctx.arc(x + (y % 12 === 0 ? 0 : 3), y, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    },
+    true,
+  );
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(3, 3);
+  return texture;
+}
+
+/** Soft sunlit volumetric-feel light-shaft alpha gradient for south arched windows. */
+export function sunbeamTexture() {
+  return paintedTexture(256, 512, (ctx) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, 512);
+    grad.addColorStop(0, "rgba(255, 241, 206, 0.42)");
+    grad.addColorStop(0.32, "rgba(255, 238, 198, 0.22)");
+    grad.addColorStop(0.76, "rgba(255, 236, 194, 0.06)");
+    grad.addColorStop(1, "rgba(255, 236, 194, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 512);
+
+    // Soft side edge vignette so light shafts never look like hard rectangles
+    ctx.globalCompositeOperation = "destination-in";
+    const horiz = ctx.createLinearGradient(0, 0, 256, 0);
+    horiz.addColorStop(0, "rgba(0,0,0,0)");
+    horiz.addColorStop(0.22, "rgba(0,0,0,1)");
+    horiz.addColorStop(0.78, "rgba(0,0,0,1)");
+    horiz.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = horiz;
+    ctx.fillRect(0, 0, 256, 512);
+  });
+}
+
+
+/** Signature circular cream classroom rug with colorful playful dash border from classroom.jpg! */
+export function classroomCircleRugTexture() {
+  return paintedTexture(512, 512, (ctx) => {
+    ctx.clearRect(0, 0, 512, 512);
+    const cx = 256;
+    const cy = 256;
+    const radius = 246;
+    // Soft woven off-white cream wool rug disc
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#f4f1e8";
+    ctx.fill();
+    ctx.clip();
+
+    const random = grainRandom(823);
+    for (let i = 0; i < 4200; i++) {
+      const a = random() * Math.PI * 2;
+      const r = Math.sqrt(random()) * radius;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(218, 210, 196, 0.24)" : "rgba(255, 255, 255, 0.30)";
+      ctx.fillRect(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 2.2, 1.4);
+    }
+
+    // Playful colorful woven dash border around circumference (faithful to classroom.jpg!)
+    const palette = [
+      "#d95538",
+      "#e8a63c",
+      "#29659e",
+      "#8eb4c9",
+      "#2e3940",
+      "#d4683b",
+      "#e4b94c",
+      "#528674",
+    ];
+    const dashes = 44;
+    for (let i = 0; i < dashes; i++) {
+      const theta = (i / dashes) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx + Math.cos(theta) * (radius - 26), cy + Math.sin(theta) * (radius - 26));
+      ctx.rotate(theta + Math.PI / 2);
+      ctx.fillStyle = palette[i % palette.length];
+      ctx.beginPath();
+      ctx.roundRect(-6.5, -14, 13, 28, 3.5);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Delicate stitched cream binding rim
+    ctx.strokeStyle = "rgba(186, 176, 158, 0.55)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  });
+}
+
+/** Soft checkered cream-and-oatmeal cushioned play mat beneath the felt wave wall (from classroom.jpg!). */
+export function playMatTexture() {
+  const texture = paintedTexture(512, 256, (ctx) => {
+    const cols = 8;
+    const rows = 4;
+    const cw = 512 / cols;
+    const rh = 256 / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? "#efeae0" : "#ddd3c3";
+        ctx.fillRect(c * cw, r * rh, cw, rh);
+        ctx.strokeStyle = "rgba(182, 170, 150, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(c * cw + 0.75, r * rh + 0.75, cw - 1.5, rh - 1.5);
       }
     }
   });
+  return texture;
 }

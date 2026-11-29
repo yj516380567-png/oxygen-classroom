@@ -1,3 +1,5 @@
+import { officePartnerFor } from "./officeData";
+import { createClassAgent, updateClassAgent, type StudioAgent } from "./studioStore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -14,11 +16,11 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { Observation } from "./api";
 import type { FeltPin, OfficeRole } from "./officeData";
 import {
   concludeDiscussion,
-  createDiscussion,
+  readDiscussion,
+  startDiscussion,
   type DiscussionEvidence,
   type DiscussionSession,
   formatModelBadge,
@@ -32,10 +34,10 @@ type Props = {
   classId: string;
   canEdit: boolean;
   roles: OfficeRole[];
-  observations: Observation[];
-  feltPins: FeltPin[];
   monthTheme?: string;
   initialTopic?: string;
+  customPerspectives: StudioAgent[];
+  onPerspectiveChange: (agent: StudioAgent) => void;
   onActiveChange: (participants: string[], activeSpeaker: string | null) => void;
   onPinCreated?: (pin: FeltPin) => void;
   onOpenObservation?: (id: string) => void;
@@ -48,15 +50,15 @@ type CandidateAgent = {
   name: string;
   title: string;
   color: string;
-  isPreset?: boolean;
+  isPerspective?: boolean;
 };
 
 export function RoundtableDrawer({
   classId,
   canEdit,
   roles,
-  observations,
-  feltPins,
+  customPerspectives,
+  onPerspectiveChange,
   monthTheme,
   initialTopic,
   onActiveChange,
@@ -71,6 +73,7 @@ export function RoundtableDrawer({
       name: r.name,
       title: r.title,
       color: r.avatar_color || speakerMeta(r.id, r.name).color,
+      isPerspective: !officePartnerFor(r.id),
     }));
     const existingNames = new Set(out.map((a) => a.name));
     for (const preset of KINDERGARTEN_ROLE_PRESETS) {
@@ -80,18 +83,12 @@ export function RoundtableDrawer({
           name: preset.name,
           title: preset.title,
           color: preset.avatar_color,
-          isPreset: true,
+          isPerspective: true,
         });
       }
     }
     return out;
   }, [roles]);
-
-  const customAgentsMap = useMemo(() => {
-    const map: Record<string, { name: string; title: string }> = {};
-    for (const c of candidates) map[c.id] = { name: c.name, title: c.title };
-    return map;
-  }, [candidates]);
 
   const [topic, setTopic] = useState(
     initialTopic ||
@@ -101,12 +98,16 @@ export function RoundtableDrawer({
   );
   const [selectedIds, setSelectedIds] = useState<string[]>([
     "notice",
-    "research",
+    "coordinator",
     "preset_child_voice",
     "preset_safety_policy",
   ]);
   const [session, setSession] = useState<DiscussionSession | null>(null);
   const [busy, setBusy] = useState(false);
+  const [started, setStarted] = useState(false);
+  const [roundError, setRoundError] = useState("");
+  const inFlight = useRef(false);
+  const lastSubmitted = useRef("");
   const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
   const [interjection, setInterjection] = useState("");
   const [adoptedPoints, setAdoptedPoints] = useState<string[]>([]);
@@ -115,6 +116,49 @@ export function RoundtableDrawer({
   const [feltWall, setFeltWall] = useState<"right" | "left">("right");
   const [copied, setCopied] = useState(false);
   const [listening, setListening] = useState(false);
+  const [perspectiveId, setPerspectiveId] = useState("");
+  const [perspectiveName, setPerspectiveName] = useState("");
+  const [perspectivePrompt, setPerspectivePrompt] = useState("");
+  const [savingPerspective, setSavingPerspective] = useState(false);
+  const editingPerspective = customPerspectives.find((agent) => agent.id === perspectiveId);
+
+  function editPerspective(id: string) {
+    const chosen = customPerspectives.find((agent) => agent.id === id);
+    setPerspectiveId(id);
+    setPerspectiveName(chosen?.name ?? "");
+    setPerspectivePrompt(chosen?.prompt_text ?? "");
+  }
+
+  async function savePerspective(enabled?: boolean) {
+    if (savingPerspective || busy || !canEdit) return;
+    const name = perspectiveName.trim();
+    const prompt = perspectivePrompt.trim();
+    if (enabled === undefined && (!name || !prompt)) return;
+    setSavingPerspective(true);
+    try {
+      const result = editingPerspective
+        ? await updateClassAgent(classId, editingPerspective.id,
+            enabled === undefined ? { name, prompt_text: prompt } : { enabled })
+        : await createClassAgent(classId, {
+            name, title: "圆桌视角", prompt_text: prompt, handoff_to: [],
+            model_id: "", avatar_color: "#8da393", avatar_style: "neat",
+          });
+      if (result.localOnly) {
+        notice("后台连接后才可将此视角加入圆桌", true);
+        return;
+      }
+      onPerspectiveChange(result.agent);
+      if (!result.agent.enabled) {
+        setSelectedIds((previous) => previous.filter((id) => id !== result.agent.id));
+      }
+      if (!editingPerspective) editPerspective("");
+      notice(enabled === undefined ? "已保存圆桌视角" : enabled ? "已启用圆桌视角" : "已停用圆桌视角");
+    } catch (issue) {
+      notice((issue as Error).message || "保存圆桌视角失败", true);
+    } finally {
+      setSavingPerspective(false);
+    }
+  }
   const streamEndRef = useRef<HTMLDivElement>(null);
   const onActiveChangeRef = useRef(onActiveChange);
   onActiveChangeRef.current = onActiveChange;
@@ -122,11 +166,9 @@ export function RoundtableDrawer({
   // Sync 3D table-gathering seats & active speaker ring
   useEffect(() => {
     const tableIds = (session?.participant_ids || selectedIds).filter((id) =>
-      roles.some((r) => r.id === id),
+      roles.some((r) => r.id === id && officePartnerFor(r.id)),
     );
-    // If preset roles aren't 3D actors yet, still gather core classroom seats cleanly
-    const gatherIds = tableIds.length ? tableIds : ["notice", "research", "respond"];
-    onActiveChangeRef.current(gatherIds, activeSpeaker);
+    onActiveChangeRef.current(tableIds, activeSpeaker);
   }, [session?.participant_ids, selectedIds, activeSpeaker, roles]);
 
   useEffect(() => {
@@ -136,41 +178,6 @@ export function RoundtableDrawer({
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [session?.turns.length]);
-
-  function buildLocalSnapshot(): { evidences: DiscussionEvidence[] } {
-    const evidences: DiscussionEvidence[] = [];
-    if (monthTheme) {
-      evidences.push({
-        ref: "#THEME",
-        kind: "theme",
-        id: "theme",
-        title: `本月主题：${monthTheme}`,
-        snippet: monthTheme,
-      });
-    }
-    for (const pin of feltPins.slice(0, 3)) {
-      if (pin.title) {
-        evidences.push({
-          ref: `#PIN-${pin.id.slice(0, 5).toUpperCase()}`,
-          kind: "felt_pin",
-          id: pin.id,
-          title: pin.title,
-          snippet: pin.body || "",
-        });
-      }
-    }
-    for (const obs of observations.filter((o) => o.stage === "confirmed").slice(0, 5)) {
-      evidences.push({
-        ref: `#OBS-${obs.id.slice(0, 6).toUpperCase()}`,
-        kind: "observation",
-        id: obs.id,
-        title: obs.title,
-        activity: obs.activity,
-        snippet: obs.analysis?.story?.notice || obs.analysis?.notice || obs.notes || "",
-      });
-    }
-    return { evidences };
-  }
 
   function toggleParticipant(id: string) {
     setSelectedIds((prev) => {
@@ -188,56 +195,84 @@ export function RoundtableDrawer({
 
   function applyTopicPreset(preset: (typeof ROUNDTABLE_TOPIC_PRESETS)[number]) {
     setTopic(preset.topic);
-    const valid = preset.participants.filter((id) => candidates.some((c) => c.id === id));
+    const ids = preset.participants.map((id) => officePartnerFor(id)?.roleId ?? id);
+    const valid = [...new Set(ids)].filter((id) => candidates.some((c) => c.id === id));
     if (valid.length >= 2) setSelectedIds(valid);
   }
 
-  async function handleStart() {
-    if (!topic.trim()) {
-      notice("请先输入或选择一个教研议题", true);
-      return;
+  const sessionId = session?.id;
+  useEffect(() => {
+    if (!busy || !sessionId) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const updated = await readDiscussion(sessionId!, controller.signal);
+        if (!controller.signal.aborted) {
+          setSession((current) => current?.id === updated.id &&
+            updated.round_count >= current.round_count && updated.turns.length > current.turns.length
+            ? updated : current);
+        }
+      } catch {
+        // The submission request owns the error. A progress read can be retried independently.
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 1800);
     }
+    void poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [busy, sessionId]);
+
+  async function handleStart() {
+    if (inFlight.current || selectedIds.length < 2 || !canEdit || !topic.trim()) return;
+    inFlight.current = true;
+    lastSubmitted.current = "";
+    setStarted(true);
     setBusy(true);
-    setActiveSpeaker(selectedIds[0] || "notice");
+    setRoundError("");
+    setActiveSpeaker(selectedIds[0] ?? null);
     try {
-      const created = await createDiscussion(classId, {
+      const finished = await startDiscussion(classId, {
         mode: "roundtable",
         anchor_kind: monthTheme ? "theme" : "free",
         topic: topic.trim(),
         participant_ids: selectedIds,
-        auto_start: true,
-        localSnapshot: buildLocalSnapshot(),
-        customAgentsMap,
-      });
-      setSession(created);
-      const lastAgent = [...created.turns].reverse().find((t) => t.speaker_kind === "agent");
-      setActiveSpeaker(lastAgent?.speaker_id || null);
-      setShowConclude(false);
-    } catch (err) {
-      notice((err as Error).message || "启动圆桌讨论失败", true);
+      }, setSession);
+      setSession(finished);
+      setActiveSpeaker(finished.turns.at(-1)?.speaker_id ?? null);
+    } catch (issue) {
+      setRoundError((issue as Error).message || "首轮研判启动失败");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
   async function handleNextRound(withMessage?: string) {
-    if (!session) return;
-    const msg = (withMessage ?? interjection).trim();
+    if (!session || inFlight.current || busy || !canEdit) return;
+    const draft = interjection;
+    const message = (withMessage ?? draft).trim();
+    lastSubmitted.current = message;
+    inFlight.current = true;
     setBusy(true);
-    setActiveSpeaker(session.participant_ids[0] || "notice");
+    setRoundError("");
+    setActiveSpeaker(session.participant_ids[0] ?? null);
     try {
-      const res = await stepDiscussion(classId, session, {
-        teacher_message: msg,
+      const result = await stepDiscussion(classId, session, {
+        teacher_message: message,
         participant_ids: selectedIds,
-        customAgentsMap,
       });
-      setSession(res.session);
-      setInterjection("");
-      const lastAgent = [...res.new_turns].reverse().find((t) => t.speaker_kind === "agent");
-      setActiveSpeaker(lastAgent?.speaker_id || null);
-    } catch (err) {
-      notice((err as Error).message || "推进下一轮失败", true);
+      setSession(result.session);
+      if (message && draft.trim() === message) {
+        setInterjection((current) => current === draft ? "" : current);
+      }
+      setActiveSpeaker(result.new_turns.at(-1)?.speaker_id ?? null);
+    } catch (issue) {
+      setRoundError((issue as Error).message || "本轮研判失败");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -298,7 +333,7 @@ export function RoundtableDrawer({
     if (!session?.decision?.summary) return;
     const d = session.decision;
     const text = [
-      `【见芽 OPC · 方桌教研决议】${session.topic}`,
+      `【氧气教室 · 方桌教研决议】${session.topic}`,
       `结论：${d.summary}`,
       d.action_items?.length ? `采纳动作：\n${d.action_items.map((a) => `- ${a}`).join("\n")}` : "",
       d.preserved_divergences?.length
@@ -332,7 +367,7 @@ export function RoundtableDrawer({
           <span className="roundtable-badge">
             <Users size={13} /> 中央方桌 · 多伙伴圆桌会
           </span>
-          <h3>{session ? session.topic : "邀请虚拟教研团队围桌探讨"}</h3>
+          <h3>{session?.topic || (started ? topic : "邀请虚拟教研团队围桌探讨")}</h3>
         </div>
         <div className="roundtable-head-actions">
           {session && (
@@ -341,6 +376,8 @@ export function RoundtableDrawer({
               className="text-button"
               onClick={() => {
                 setSession(null);
+                setStarted(false);
+                setRoundError("");
                 setAdoptedPoints([]);
                 setTeacherDecision("");
                 setShowConclude(false);
@@ -358,7 +395,11 @@ export function RoundtableDrawer({
       </header>
 
       <div className="roundtable-body">
-        {!session ? (
+        {!session && started ? (
+          <div className="roundtable-stream">
+            <p role="status">{busy ? "正在创建讨论、读取班级资料。你可以先写下想法。" : "可以重新尝试，已输入的内容会保留。"}</p>
+          </div>
+        ) : !session ? (
           <div className="roundtable-setup">
             <p className="roundtable-charter-note">
               <Sparkles size={13} />
@@ -395,7 +436,7 @@ export function RoundtableDrawer({
 
             <div className="roundtable-field">
               <span className="roundtable-label">
-                围桌参与视角（已选 {selectedIds.length} / 5 位，右侧 3D 伙伴已同步围桌）
+                围桌参与视角（已选 {selectedIds.length} / 5 位）
               </span>
               <div className="roundtable-agent-grid">
                 {candidates.map((agent) => {
@@ -405,12 +446,14 @@ export function RoundtableDrawer({
                       key={agent.id}
                       type="button"
                       className={`roundtable-agent-pill ${picked ? "is-picked" : ""}`}
+                      aria-pressed={picked}
+                      disabled={busy}
                       onClick={() => toggleParticipant(agent.id)}
                     >
                       <span className="agent-dot" style={{ background: agent.color }} />
                       <span className="roundtable-agent-meta">
                         <strong>{agent.name}</strong>
-                        <small>{agent.isPreset ? "园所预设视角" : agent.title}</small>
+                        <small>{agent.isPerspective ? "圆桌视角" : "常驻伙伴"}</small>
                       </span>
                       {picked && <Check size={13} />}
                     </button>
@@ -419,10 +462,48 @@ export function RoundtableDrawer({
               </div>
             </div>
 
+            {canEdit && (
+              <details className="hub-settings-fold">
+                <summary>管理自定义视角</summary>
+                <label className="roundtable-field">
+                  <span className="roundtable-label">选择视角</span>
+                  <select value={perspectiveId} disabled={savingPerspective || busy}
+                    onChange={(event) => editPerspective(event.target.value)}>
+                    <option value="">新增视角</option>
+                    {customPerspectives.map((agent) => (
+                      <option key={agent.id} value={agent.id}>{agent.name}{agent.enabled ? "" : "（已停用）"}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="roundtable-field">
+                  <span className="roundtable-label">视角名称</span>
+                  <input value={perspectiveName} maxLength={24} disabled={savingPerspective || busy}
+                    onChange={(event) => setPerspectiveName(event.target.value)} />
+                </label>
+                <label className="roundtable-field">
+                  <span className="roundtable-label">发言时关注什么</span>
+                  <textarea value={perspectivePrompt} rows={3} disabled={savingPerspective || busy}
+                    onChange={(event) => setPerspectivePrompt(event.target.value)} />
+                </label>
+                <div className="button-row">
+                  <button type="button" className="button small" onClick={() => void savePerspective()}
+                    disabled={savingPerspective || busy || !perspectiveName.trim() || !perspectivePrompt.trim()}>
+                    {savingPerspective ? "保存中…" : "保存视角"}
+                  </button>
+                  {editingPerspective && (
+                    <button type="button" className="button small" disabled={savingPerspective || busy}
+                      onClick={() => void savePerspective(!editingPerspective.enabled)}>
+                      {editingPerspective.enabled ? "停用视角" : "启用视角"}
+                    </button>
+                  )}
+                </div>
+              </details>
+            )}
+
             <button
               type="button"
               className="button primary roundtable-start-btn"
-              disabled={busy || !canEdit}
+              disabled={busy || !canEdit || selectedIds.length < 2 || !topic.trim()}
               onClick={() => void handleStart()}
             >
               {busy ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
@@ -439,6 +520,7 @@ export function RoundtableDrawer({
               {session.status === "concluded" && <span className="tag-ok">已由教师收束</span>}
             </div>
 
+            {busy && <p className="roundtable-charter-note" role="status">伙伴正在依次研判，你可以先补充想法。</p>}
             {session.turns.map((turn) => {
               if (turn.speaker_kind === "teacher") {
                 return (
@@ -458,7 +540,7 @@ export function RoundtableDrawer({
                 >
                   <header className="turn-card-head">
                     <span className="agent-dot" style={{ background: meta.color }} />
-                    <strong>{turn.speaker_name}</strong>
+                    <strong>{officePartnerFor(turn.speaker_id)?.name ?? turn.speaker_name}</strong>
                     <span className="turn-stance">{turn.stance_label}</span>
                     {formatModelBadge(turn.model_used) && (
                       <span className="ai-model-pill">✦ {formatModelBadge(turn.model_used)}</span>
@@ -557,8 +639,17 @@ export function RoundtableDrawer({
         )}
       </div>
 
-      {session && (
+      {(started || session) && (
         <footer className="roundtable-footer">
+          {roundError && (
+            <p className="office-error" role="alert">
+              {roundError}{" "}
+              <button type="button" className="text-button" disabled={busy}
+                onClick={() => void (session ? handleNextRound(lastSubmitted.current) : handleStart())}>
+                重试本轮
+              </button>
+            </p>
+          )}
           {showConclude ? (
             <div className="conclude-box">
               <div className="conclude-head">
@@ -616,13 +707,14 @@ export function RoundtableDrawer({
                   value={interjection}
                   onChange={(e) => setInterjection(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && interjection.trim() && !busy) {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey && interjection.trim() && !busy && session && !roundError) {
                       e.preventDefault();
                       void handleNextRound();
                     }
                   }}
                   placeholder="老师插一句或补充班级真实情况…"
-                  disabled={busy}
+                  aria-label="教师补充想法"
+                  autoFocus
                 />
                 <button
                   type="button"
@@ -636,7 +728,7 @@ export function RoundtableDrawer({
                 <button
                   type="button"
                   className="icon-btn primary"
-                  disabled={busy || !interjection.trim()}
+                  disabled={busy || !session || !!roundError || !interjection.trim()}
                   onClick={() => void handleNextRound()}
                   title="发送插话并进入下一轮"
                   aria-label="发送插话"
@@ -648,7 +740,7 @@ export function RoundtableDrawer({
                 <button
                   type="button"
                   className="button small"
-                  disabled={busy}
+                  disabled={busy || !session || !!roundError}
                   onClick={() => void handleNextRound("")}
                 >
                   {busy ? <Loader2 size={13} className="spin" /> : <MessageSquarePlus size={13} />}
@@ -657,7 +749,7 @@ export function RoundtableDrawer({
                 <button
                   type="button"
                   className="button primary small"
-                  disabled={busy}
+                  disabled={busy || !session?.round_count}
                   onClick={() => setShowConclude(true)}
                 >
                   <Check size={13} /> 我已拿定主意 · 收束结论

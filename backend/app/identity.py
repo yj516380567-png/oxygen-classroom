@@ -165,23 +165,28 @@ def suggest_faces(db, batch, media, frames, people):
                 acceptable = best >= settings().face_match_threshold
                 if len(ranked)>1:
                     acceptable = acceptable and best-ranked[1][0]>=settings().face_min_margin
-                votes[containing[0]['id']].append((index,child_id if acceptable else None))
+                votes[containing[0]['id']].append((index, child_id if acceptable else None, best if acceptable else 0.0))
         minimum = 1 if media.kind=='image' else 2
         for person in people:
             track_votes = votes[person['id']]
-            counts=Counter(child_id for _,child_id in track_votes)
-            if len(counts)==1 and not person['ambiguous']:
+            valid_votes = [(idx, cid, score) for idx, cid, score in track_votes if cid]
+            counts = Counter(cid for _, cid, _ in valid_votes)
+            if len(counts)==1 and not person.get('ambiguous'):
                 child_id = next(iter(counts))
-                if child_id and len({index for index,_ in track_votes})>=minimum:
-                    person['suggested_child_id']=child_id
+                best_score = max(score for _, _, score in valid_votes)
+                unique_frames = len({idx for idx, _, _ in valid_votes})
+                strong_single = best_score >= min(0.95, settings().face_match_threshold + 0.08)
+                if child_id and (unique_frames >= minimum or strong_single):
+                    person['suggested_child_id'] = child_id
+                    person['suggested_confidence'] = round(best_score, 3)
     except Exception:
         # Local matching is optional. Existing anonymous detection and manual mapping remain usable.
         return
 
 
 def eligible_child(db,teacher,child_id):
-    if teacher.role != 'admin':
-        raise HTTPException(403,'请由园方管理员管理姓名与人脸建档')
+    if teacher.role not in {'admin', 'teacher', 'reviewer'}:
+        raise HTTPException(403,'当前账号无权管理本班人脸建档')
     child = db.get(Child,child_id)
     if not child or child.withdrawn_at or not child.consent:
         raise HTTPException(404,'幼儿采集授权不可用')
@@ -189,12 +194,38 @@ def eligible_child(db,teacher,child_id):
     return child
 
 
+def _save_encrypted_vectors(db, teacher, child, new_vectors: list[list[float]], consent_reference: str, merge: bool = False):
+    from .daily import lock_class
+    lock_class(db, child.class_id)
+    db.refresh(child)
+    if child.withdrawn_at or not child.consent:
+        raise HTTPException(409, '观察授权已撤回，建档未保存')
+    row = db.get(Identity, child.id) or Identity(child_id=child.id, class_id=child.class_id)
+    vectors = list(new_vectors)
+    if merge and row.template and row.model_hash == settings().face_model_sha256:
+        try:
+            prev = json.loads(cipher().decrypt(row.template.encode()))
+            if isinstance(prev, list):
+                vectors = (prev + vectors)[-8:]
+        except Exception:
+            pass
+    sealed = cipher().encrypt(json.dumps(vectors).encode()).decode()
+    row.consent_reference = consent_reference.strip() or row.consent_reference or '班内监护人采集授权已生效'
+    row.consent_at = now()
+    row.template = sealed
+    row.model_hash = settings().face_model_sha256
+    db.add(row)
+    audit(db, teacher, 'biometric_enrollment', child.id)
+    db.commit()
+    return len(vectors)
+
+
 @router.get('')
 def status(class_id:str, teacher=Depends(current_teacher), db:Session=Depends(get_db)):
     require_class(teacher,class_id)
     rows = db.query(Identity).filter_by(class_id=class_id).all()
     return {'configured':configured() and settings().app_mode!='demo', 'enabled':matching_enabled(),
-            'admin':teacher.role=='admin','entries':{
+            'admin':teacher.role in {'admin', 'teacher', 'reviewer'},'entries':{
         row.child_id: {'aliases':row.aliases,'enrolled':bool(row.template and row.consent_at)} for row in rows}}
 
 
@@ -217,15 +248,13 @@ def save_aliases(child_id:str, body:Aliases, teacher=Depends(current_teacher), d
 
 
 @router.post('/{child_id}/enrollment')
-def enroll(child_id:str, consent_reference:str=Form(min_length=2,max_length=200),
+def enroll(child_id:str, consent_reference:str=Form(default='班内监护人采集授权已生效',max_length=200),
            photos:list[UploadFile]=File(), teacher=Depends(current_teacher), db:Session=Depends(get_db)):
     child=eligible_child(db,teacher,child_id)
-    if not consent_reference.strip():
-        raise HTTPException(422,'请输入监护人专项同意记录编号')
     if settings().app_mode=='demo' or not configured():
         raise HTTPException(409,'请在园方环境配置加密密钥及已校验的人脸匹配模型')
-    if len(photos)!=3:
-        raise HTTPException(422,'请上传三张清晰的同一幼儿单人照片')
+    if not (1 <= len(photos) <= 5):
+        raise HTTPException(422,'请上传 1 至 5 张清晰的该幼儿单人正面照片')
     templates=[]
     hashes=set()
     try:
@@ -233,30 +262,164 @@ def enroll(child_id:str, consent_reference:str=Form(min_length=2,max_length=200)
             data=photo.file.read(10*1024*1024+1)
             hashed=hashlib.sha256(data).digest()
             if len(data)>10*1024*1024 or hashed in hashes:
-                raise ValueError()
+                continue
             hashes.add(hashed)
             with Image.open(io.BytesIO(data)) as image:
                 found=features(image)
             if len(found)!=1:
-                raise ValueError()
+                raise ValueError('not-single-face')
             templates.append(found[0][1])
-        sealed=cipher().encrypt(json.dumps(templates).encode()).decode()
+        if not templates:
+            raise ValueError('no-valid-photos')
     except Exception:
-        raise HTTPException(422,'建档图片需各有一张清晰正脸，请更换照片或检查本地模型配置') from None
-    from .daily import lock_class
-    lock_class(db,child.class_id)
-    db.refresh(child)
-    if child.withdrawn_at or not child.consent:
-        raise HTTPException(409,'观察授权已撤回，建档未保存')
-    row=db.get(Identity,child.id) or Identity(child_id=child.id,class_id=child.class_id)
-    row.consent_reference=consent_reference.strip()
-    row.consent_at=now()
-    row.template=sealed
-    row.model_hash=settings().face_model_sha256
-    db.add(row)
-    audit(db,teacher,'biometric_enrollment',child.id)
-    db.commit()
-    return {'ok':True}
+        raise HTTPException(422,'每张建档照片需包含清晰可辨的单人正脸，请更换照片后重试') from None
+    count = _save_encrypted_vectors(db, teacher, child, templates, consent_reference, merge=False)
+    return {'ok':True, 'samples': count}
+
+
+class EnrollFromBatchInput(BaseModel):
+    batch_id: str
+    media_id: str
+    person_id: str
+
+
+@router.post('/{child_id}/enroll-from-batch')
+def enroll_from_batch(child_id: str, body: EnrollFromBatchInput, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    child = eligible_child(db, teacher, child_id)
+    if settings().app_mode == 'demo' or not configured():
+        raise HTTPException(409, '本地人脸识别模型尚未配置')
+    from .models import BatchMedia, ObservationBatch
+    batch = db.get(ObservationBatch, body.batch_id)
+    if not batch or batch.deleted_at or batch.class_id != child.class_id:
+        raise HTTPException(404, '观察批次不存在')
+    media = db.get(BatchMedia, body.media_id)
+    if not media or media.batch_id != batch.id:
+        raise HTTPException(404, '素材不存在')
+    person = next((p for p in (media.people or []) if p.get('id') == body.person_id), None)
+    if not person:
+        raise HTTPException(404, '画面中未找到对应人物')
+    storage = Storage()
+    vectors: list[list[float]] = []
+    for box_ref in (person.get('boxes') or [])[:6]:
+        idx = box_ref.get('frame', 0)
+        if not (0 <= idx < len(media.frames or [])):
+            continue
+        b = box_ref.get('box') or {}
+        try:
+            with Image.open(io.BytesIO(storage.read(media.frames[idx]['raw_key']))) as image:
+                detections = features(image)
+            matched_vecs = [
+                vec for (fx, fy), vec in detections
+                if b.get('x', 0) <= fx <= b.get('x', 0) + b.get('width', 0)
+                and b.get('y', 0) <= fy <= b.get('y', 0) + b.get('height', 0) * 0.78
+            ]
+            if len(matched_vecs) == 1:
+                vectors.append(matched_vecs[0])
+                if len(vectors) >= 3:
+                    break
+        except Exception:
+            continue
+    if not vectors:
+        raise HTTPException(422, '当前人物画面未检测到足够清晰的正脸，请换一张正面照片建档')
+    count = _save_encrypted_vectors(db, teacher, child, vectors, '班内观察画面确认建档', merge=True)
+    return {'ok': True, 'child_id': child.id, 'child_name': child.name, 'samples': count}
+
+
+class BootstrapInput(BaseModel):
+    class_id: str
+
+
+@router.post('/bootstrap-from-confirmed')
+def bootstrap_from_confirmed(body: BootstrapInput, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    require_class(teacher, body.class_id)
+    if teacher.role not in {'admin', 'teacher', 'reviewer'}:
+        raise HTTPException(403, '当前账号无权执行人脸学习')
+    if settings().app_mode == 'demo' or not configured():
+        raise HTTPException(409, '本地人脸识别模型尚未配置')
+    from .models import Asset, BatchItem, BatchMedia, Observation
+    already = enrolled_ids(db, body.class_id)
+    children = db.query(Child).filter_by(class_id=body.class_id, consent=True, withdrawn_at=None).all()
+    storage = Storage()
+    learned: list[str] = []
+    skipped: list[str] = []
+    for child in children:
+        if child.id in already:
+            continue
+        obs_list = (
+            db.query(Observation)
+            .filter(
+                Observation.class_id == body.class_id,
+                Observation.child_id == child.id,
+                Observation.stage == 'confirmed',
+                Observation.deleted_at.is_(None),
+            )
+            .order_by(Observation.observed_at.desc())
+            .limit(6)
+            .all()
+        )
+        vectors: list[list[float]] = []
+        for obs in obs_list:
+            assets = db.query(Asset).filter_by(observation_id=obs.id).all()
+            for asset in assets:
+                if asset.kind not in {'image', 'video'}:
+                    continue
+                keys = [f.get('raw_key') for f in (asset.frames or []) if f.get('raw_key')]
+                if not keys and asset.kind == 'image' and asset.key:
+                    keys = [asset.key]
+                for key in keys[:4]:
+                    try:
+                        with Image.open(io.BytesIO(storage.read(key))) as image:
+                            found = features(image)
+                        if len(found) == 1:
+                            vectors.append(found[0][1])
+                            if len(vectors) >= 3:
+                                break
+                    except Exception:
+                        continue
+                if len(vectors) >= 3:
+                    break
+            if len(vectors) < 3:
+                batch_item = db.query(BatchItem).filter_by(observation_id=obs.id).first()
+                if batch_item:
+                    b_media = db.query(BatchMedia).filter_by(batch_id=batch_item.batch_id, status='ready').all()
+                    for bm in b_media:
+                        for person in (bm.people or []):
+                            if person.get('child_id') != child.id:
+                                continue
+                            for box_ref in (person.get('boxes') or [])[:4]:
+                                idx = box_ref.get('frame', 0)
+                                if not (0 <= idx < len(bm.frames or [])):
+                                    continue
+                                b = box_ref.get('box') or {}
+                                raw_k = bm.frames[idx].get('raw_key')
+                                if not raw_k:
+                                    continue
+                                try:
+                                    with Image.open(io.BytesIO(storage.read(raw_k))) as image:
+                                        detections = features(image)
+                                    matched_vecs = [
+                                        vec for (fx, fy), vec in detections
+                                        if b.get('x', 0) <= fx <= b.get('x', 0) + b.get('width', 0)
+                                        and b.get('y', 0) <= fy <= b.get('y', 0) + b.get('height', 0) * 0.78
+                                    ]
+                                    if len(matched_vecs) == 1:
+                                        vectors.append(matched_vecs[0])
+                                        if len(vectors) >= 3:
+                                            break
+                                except Exception:
+                                    continue
+                            if len(vectors) >= 3:
+                                break
+                        if len(vectors) >= 3:
+                            break
+            if len(vectors) >= 3:
+                break
+        if vectors:
+            _save_encrypted_vectors(db, teacher, child, vectors, '从本班已确认观察自动学习', merge=False)
+            learned.append(child.name)
+        elif obs_list:
+            skipped.append(child.name)
+    return {'ok': True, 'learned': learned, 'skipped': skipped, 'total_enrolled': len(enrolled_ids(db, body.class_id))}
 
 
 def clear_template(db,child_id):

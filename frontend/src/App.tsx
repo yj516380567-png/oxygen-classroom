@@ -27,7 +27,6 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  SlidersHorizontal,
   Sprout,
   Sun,
   Users,
@@ -55,6 +54,7 @@ import {
   Dialog,
   Empty,
   GrowthCompass,
+  OxygenBrandLockup,
   SectionTitle,
   Tag,
 } from "./visuals";
@@ -69,6 +69,7 @@ import type { Handoff } from "./officeData";
 import { ResponsiveCare, type MemoryRef } from "./ResponsiveCare";
 import { ChildArchive, GrowthHandbook, type GrowthSource } from "./GrowthHandbook";
 import { WorkspaceTool, WorkspaceToolPanel } from "./WorkspaceTools";
+import { ParentCoachModal } from "./ParentCoachModal";
 
 const ChildPocketWorld = lazy(() => import("./ChildPocketWorld"));
 
@@ -84,21 +85,21 @@ type Page =
   | "compass"
   | "research";
 const pages = [
-  { id: "office", name: "实景教室", icon: Flower2, en: "ONE PERSON CLASS" },
-  { id: "overview", name: "应用概览", icon: LayoutDashboard, en: "APPLICATION OVERVIEW" },
-  { id: "daily", name: "今日班况", icon: CalendarDays, en: "DAILY CLASSROOM" },
-  { id: "care", name: "回应性照护", icon: HeartHandshake, en: "RESPONSIVE CARE" },
+  { id: "office", name: "实景教室", icon: Flower2 },
+  { id: "overview", name: "应用概览", icon: LayoutDashboard },
+  { id: "daily", name: "今日班况", icon: CalendarDays },
+  { id: "care", name: "回应性照护", icon: HeartHandshake },
   {
     id: "home",
     name: "儿童观察与成长",
     icon: LayoutDashboard,
-    en: "WORKSPACE",
+
   },
-  { id: "growth", name: "成长手册", icon: BookOpen, en: "GROWTH HANDBOOK" },
-  { id: "logs", name: "家园日志", icon: FileText, en: "FAMILY DAILY LOGS" },
-  { id: "records", name: "观察记录", icon: BookOpen, en: "OBSERVATIONS" },
-  { id: "compass", name: "成长罗盘", icon: Compass, en: "GROWTH COMPASS" },
-  { id: "research", name: "班级教研", icon: Users, en: "TEACHING INSIGHTS" },
+  { id: "growth", name: "成长手册", icon: BookOpen },
+  { id: "logs", name: "家园日志", icon: FileText },
+  { id: "records", name: "观察记录", icon: BookOpen },
+  { id: "compass", name: "成长罗盘", icon: Compass },
+  { id: "research", name: "班级教研", icon: Users },
 ] as const;
 
 export default function App() {
@@ -124,11 +125,12 @@ export default function App() {
   const [detail, setDetail] = useState<string | null>(()=>new URLSearchParams(location.search).get("observation"));
   const [showSettings, setShowSettings] = useState(false);
   const [workspaceTool, setWorkspaceTool] = useState<WorkspaceTool | null>(null);
-  const [studioVersion, setStudioVersion] = useState(0);
+  const [officeFocus, setOfficeFocus] = useState<{ target: "felt" | "archive" | "entry" | "diorama"; nonce: number } | null>(null);
   const [extraHandoffs, setExtraHandoffs] = useState<Handoff[]>([]);
   const [dailyFocusDay, setDailyFocusDay] = useState<string | undefined>();
   const [archiveChild, setArchiveChild] = useState<string>();
   const [pocketChildId, setPocketChildId] = useState<string | null>(null);
+  const [workbenchCoachOpen, setWorkbenchCoachOpen] = useState(false);
   const [handbookTarget,setHandbookTarget] = useState<{child?:string;period?:string}>({});
   const [careTarget,setCareTarget] = useState<string|undefined>(()=>new URLSearchParams(location.search).get("care_record")||undefined);
   const [showHelp, setShowHelp] = useState(false);
@@ -307,6 +309,7 @@ export default function App() {
   useEffect(() => {
     setArchiveChild(undefined);
     setPocketChildId(null);
+    setWorkspaceTool(null);
     setExtraHandoffs([]);
   }, [classId]);
   useEffect(() => {
@@ -452,23 +455,20 @@ export default function App() {
   if (error)
     return (
       <div className="login-screen">
-        <CompassMark size={62} />
-        <h1>见芽 OPC</h1>
+        <OxygenBrandLockup variant="hero" />
         <p>{error}</p>
         <button className="button primary" onClick={bootstrap}>
           重新连接
         </button>
-        <small>ONE PERSON CLASS · 一人教室工作台</small>
       </div>
     );
   if (!user || !dashboard || !config)
     return (
       <div className="login-screen">
-        <CompassMark size={62} />
-        <h1>见芽 OPC</h1>
+        <OxygenBrandLockup variant="hero" />
         <p>
           <Loader2 className="spin" size={18} />
-          正在打开你的一人教室
+          正在打开你的氧气教室
         </p>
       </div>
     );
@@ -481,49 +481,65 @@ export default function App() {
       />
       <aside ref={sidebarRef} className={`sidebar ${mobileNav ? "open" : ""}`}>
         <button className="brand" onClick={() => navigate("office")}>
-          <span className="brand-symbol">
-            <CompassMark size={36} />
-          </span>
-          <span>
-            <strong>
-              见芽 <em>OPC</em>
-            </strong>
-            <small>ONE PERSON CLASS</small>
-          </span>
+          <OxygenBrandLockup variant="sidebar" />
         </button>
         <div className="workspace-label">
           一人教室工作台<span>{activeClassName}</span>
         </div>
         <nav aria-label="主要导航">
-          {(
-            [
-              { title: "实景空间", ids: ["office"] },
-              { title: "日常带班", ids: ["daily", "records", "logs", "care"] },
-              { title: "成长与教研", ids: ["home", "compass", "growth", "research", "overview"] },
-            ] as const
-          ).map((group) => (
-            <div className="sidebar-nav-group" key={group.title}>
-              <span className="sidebar-group-title">{group.title}</span>
-              {group.ids.map((id) => {
-                const entry = pages.find((p) => p.id === id)!;
-                const Icon = entry.icon;
-                return (
-                  <button
-                    key={entry.id}
-                    className={page === entry.id ? "active" : ""}
-                    onClick={() => navigate(entry.id)}
-                  >
-                    <Icon size={18} strokeWidth={1.7} />
-                    <span>{entry.name}</span>
-                    {entry.id === "records" && dashboard.pending > 0 && (
-                      <b>{dashboard.pending}</b>
-                    )}
-                    {page === entry.id && <i />}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          <div className="sidebar-nav-group">
+            <span className="sidebar-group-title">空间与日常</span>
+            {[
+              { id: "office" as Page, name: "教室现场", icon: Flower2, match: (p: Page) => p === "office" },
+              {
+                id: "daily" as Page,
+                name: "今日带班",
+                icon: CalendarDays,
+                match: (p: Page) => p === "daily" || p === "logs" || p === "care",
+              },
+              {
+                id: "records" as Page,
+                name: "观察与教研",
+                icon: BookOpen,
+                match: (p: Page) => p === "records" || p === "compass" || p === "research" || p === "home" || p === "overview",
+              },
+              { id: "growth" as Page, name: "幼儿成长册", icon: Sprout, match: (p: Page) => p === "growth" },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = item.match(page);
+              return (
+                <button
+                  key={item.id}
+                  className={isActive ? "active" : ""}
+                  onClick={() => navigate(item.id)}
+                >
+                  <Icon size={18} strokeWidth={1.7} />
+                  <span>{item.name}</span>
+                  {item.id === "records" && dashboard.pending > 0 && (
+                    <b>{dashboard.pending}</b>
+                  )}
+                  {isActive && <i />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="sidebar-nav-group">
+            <span className="sidebar-group-title">快捷教研助手</span>
+            <button
+              type="button"
+              onClick={() => setWorkbenchCoachOpen(true)}
+            >
+              <HeartHandshake size={18} strokeWidth={1.7} />
+              <span>家长沟通陪练</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("office")}
+            >
+              <Users size={18} strokeWidth={1.7} />
+              <span>方桌多伙伴圆桌会</span>
+            </button>
+          </div>
         </nav>
         <div className="sidebar-bottom">
           <button onClick={toggleTheme} aria-pressed={dark}>
@@ -595,15 +611,24 @@ export default function App() {
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              className="topbar-office-pill"
-              onClick={() => navigate("office")}
-              title="回到 3D 实景教室"
-            >
-              <Leaf size={14} />
-              <span>实景教室</span>
-            </button>
+            <div className="office-mode-switch workbench-mode-switch" role="tablist" aria-label="空间切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                onClick={() => navigate("office")}
+              >
+                <Leaf size={14} /> 教室现场
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={true}
+                className="active"
+              >
+                <LayoutDashboard size={14} /> 教师工作台
+              </button>
+            </div>
             <div className="tools-popover-wrap" ref={topbarToolsRef}>
               <button
                 type="button"
@@ -612,23 +637,23 @@ export default function App() {
                 aria-haspopup="menu"
                 onClick={() => setTopbarToolsOpen((v) => !v)}
               >
-                <SlidersHorizontal size={14} />
-                <span>工具</span>
+                <Settings2 size={14} />
+                <span>设置</span>
                 <ChevronDown size={13} className="tools-chevron" />
               </button>
               {topbarToolsOpen && (
-                <div className="tools-popover-menu" role="menu" aria-label="工作台资料和配置">
+                <div className="tools-popover-menu" role="menu" aria-label="工作台高级配置">
                   <div className="tools-menu-section">
-                    <small>专业工具</small>
+                    <small>工作台配置（按需调整）</small>
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
                         setTopbarToolsOpen(false);
-                        setWorkspaceTool({ kind: "agents" });
+                        setWorkspaceTool({ kind: "hub", tab: "skills" });
                       }}
                     >
-                      <Users size={15} /> 伙伴与协作
+                      <Users size={15} /> 岗位配置
                     </button>
                     <button
                       type="button"
@@ -638,17 +663,7 @@ export default function App() {
                         setWorkspaceTool({ kind: "models" });
                       }}
                     >
-                      <Cpu size={15} /> 模型与 API
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setTopbarToolsOpen(false);
-                        setWorkspaceTool({ kind: "prompts" });
-                      }}
-                    >
-                      <FileText size={15} /> 提示词
+                      <Cpu size={15} /> 模型接入
                     </button>
                     <button
                       type="button"
@@ -722,11 +737,11 @@ export default function App() {
                   : config.ui_notice ||
                     (config.mode === "demo"
                       ? "当前含合成示例，可完整体验业务流程"
-                      : "人工记录可用 · AI 服务待配置")}
+                      : "人工记录可用 · 智能整理服务待配置")}
               </span>
               <button onClick={() => setShowSettings(true)}>
                 {config.model_configured && config.ai_mode === "live"
-                  ? "AI 服务已配置"
+                  ? "智能整理服务已配置"
                   : "查看接入配置"}
                 <ArrowUpRight size={12} />
               </button>
@@ -734,13 +749,16 @@ export default function App() {
           )}
           <div className="page-header">
             <div>
-              <span className="eyebrow">{currentPage.en}</span>
               <h1>
-                {page === "daily"
-                  ? `${activeClassName} · 今日班况`
-                  : page === "home"
-                    ? "把每一次发现，连成成长的故事"
-                    : currentPage.name}
+                {page === "daily" || page === "logs" || page === "care"
+                  ? `${activeClassName} · 今日带班`
+                  : page === "records" || page === "compass" || page === "research"
+                    ? `${activeClassName} · 观察与教研`
+                    : page === "growth"
+                      ? `${activeClassName} · 幼儿成长册`
+                      : page === "home"
+                        ? "把每一次发现，连成成长的故事"
+                        : currentPage.name}
               </h1>
               <p>
                 {
@@ -748,34 +766,66 @@ export default function App() {
                     office: "把复杂留给系统，把时间留给小伢儿。",
                     overview: `${activeClassName}应用规模、材料口径与当前记录，一页查看。`,
                     home: "从真实的观察出发，让每一个孩子都被理解与支持。",
-                    daily: "从今天的生活记录开始，陪伴每一位孩子成长。",
+                    daily: "从今天的生活记录与温柔照护开始，陪伴每一位孩子。",
                     care: "用一日生活中的真实问题练习回应，记录成人做法与幼儿反应。",
-                    growth: "把日常观察整理成月度手册和学期材料。",
-                    logs: "把实际记录整理成原版日志，由本人核对后发给对应家长。",
-                    records: "留住真实发生的学习，让专业判断有迹可循。",
+                    growth: "翻阅每个孩子的成长故事书，或整理月度与学期成长手册。",
+                    logs: "核对今日生活实录并整理家园日志，发给对应家长。",
+                    records: "留住真实发生的学习，让专业判断与家园对话有迹可循。",
                     compass: "循着六个方向，看见孩子独特的成长轨迹。",
                     research: "从班级观察中发现线索，一起调整课程与支持。",
                   }[page]
                 }
               </p>
+              {(page === "daily" || page === "logs" || page === "care") && (
+                <div className="workbench-subtabs" role="tablist" aria-label="今日带班子板块">
+                  <button type="button" role="tab" aria-selected={page === "daily"} className={page === "daily" ? "active" : ""} onClick={() => navigate("daily")}>
+                    今日班况
+                  </button>
+                  <button type="button" role="tab" aria-selected={page === "logs"} className={page === "logs" ? "active" : ""} onClick={() => navigate("logs")}>
+                    家园日志
+                  </button>
+                  <button type="button" role="tab" aria-selected={page === "care"} className={page === "care" ? "active" : ""} onClick={() => navigate("care")}>
+                    回应性照护
+                  </button>
+                </div>
+              )}
+              {(page === "records" || page === "compass" || page === "research" || page === "overview") && (
+                <div className="workbench-subtabs" role="tablist" aria-label="观察与教研子板块">
+                  <button type="button" role="tab" aria-selected={page === "records"} className={page === "records" ? "active" : ""} onClick={() => navigate("records")}>
+                    观察记录 {dashboard.pending > 0 ? `(${dashboard.pending}待审)` : ""}
+                  </button>
+                  <button type="button" role="tab" aria-selected={page === "compass"} className={page === "compass" ? "active" : ""} onClick={() => navigate("compass")}>
+                    成长罗盘
+                  </button>
+                  <button type="button" role="tab" aria-selected={page === "research"} className={page === "research" ? "active" : ""} onClick={() => navigate("research")}>
+                    班级教研
+                  </button>
+                  <button type="button" role="tab" aria-selected={page === "overview"} className={page === "overview" ? "active" : ""} onClick={() => navigate("overview")}>
+                    班级概况
+                  </button>
+                </div>
+              )}
             </div>
             <div className="page-header-action">
-              {page === "home" && (
-                <span className="today-date">
-                  <CalendarDays size={16} />
-                  {new Intl.DateTimeFormat("zh-CN", {
-                    month: "long",
-                    day: "numeric",
-                    weekday: "long",
-                    timeZone: "Asia/Shanghai",
-                  }).format(new Date())}
-                </span>
+              {page === "growth" && children.some((c) => c.consent && !c.withdrawn) && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    const target =
+                      children.find((c) => c.consent && !c.withdrawn && observations.some((o) => o.child_id === c.id && o.stage === "confirmed")) ||
+                      children.find((c) => c.consent && !c.withdrawn);
+                    if (target) setPocketChildId(target.id);
+                  }}
+                >
+                  <Sprout size={15} /> 打开家长阅读版成长书
+                </button>
               )}
               {page !== "care" && page !== "growth" && <AddButton onClick={() => setNewRecord(true)} />}
             </div>
           </div>
           {page === "office" && <OfficeWorkbench classId={classId} className={activeClassName} children={children} observations={observations} teacher={user.name}
-            studioVersion={studioVersion} extraHandoffs={extraHandoffs}
+            initialFocus={officeFocus} agentHubOpen={workspaceTool?.kind === "hub"} extraHandoffs={extraHandoffs}
             dark={dark} onToggleTheme={toggleTheme}
             reduced={reducedMotion} systemReduced={systemReduced} onToggleReduced={toggleReducedMotion}
             canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)} onOpenTool={setWorkspaceTool}
@@ -788,11 +838,18 @@ export default function App() {
           {page !== "office" && <div key={page} className="page-stage">
           {page === "overview" && <ApplicationOverview classId={classId} onOpen={openObservation} onRecord={() => setNewRecord(true)} />}
           {page === "care" && <ResponsiveCare key={classId+":"+(careTarget||"")} classId={classId} children={children} initialRecord={careTarget} onSource={openMemory} originals={config.original_media_class_id===classId}
-            canEdit={!submissionView && ["teacher","reviewer","admin"].includes(user.role)} admin={user.role==="admin" && !submissionView}/> }
+            canEdit={!submissionView && ["teacher","reviewer","admin"].includes(user.role)} admin={user.role==="admin" && !submissionView}
+            onJumpDaily={() => navigate("daily")}
+            onJumpGrowth={() => navigate("growth")}
+            onJump3D={() => { setOfficeFocus({ target: "felt", nonce: Date.now() }); navigate("office"); }}/> }
           {page === "growth" && <GrowthHandbook key={classId+":"+(handbookTarget.child||"")+":"+(handbookTarget.period||"")}
             classId={classId} children={children} initialChild={handbookTarget.child} initialPeriod={handbookTarget.period}
             canEdit={!submissionView&&["teacher","reviewer","admin"].includes(user.role)} admin={user.role==="admin"&&!submissionView}
-            onSource={openGrowthSource}/>}
+            onSource={openGrowthSource}
+            onViewIn3D={(target) => {
+              setOfficeFocus({ target, nonce: Date.now() });
+              navigate("office");
+            }}/>}
           {(page === "daily" || page === "logs") && (
             <DailyWorkbench
               key={`${classId}-${page}`}
@@ -837,11 +894,11 @@ export default function App() {
                   </button>
                   <div className="banner-steps">
                     <span>
-                      <b>D1</b>智识
+                      <b>01</b>看见细节
                     </span>
                     <i />
                     <span>
-                      <b>D2</b>精解
+                      <b>02</b>读懂成长
                     </span>
                   </div>
                 </div>
@@ -1264,13 +1321,13 @@ export default function App() {
           </div>}
           <footer className="main-footer">
             <span>
-              <CompassMark size={16} />
-              见芽 OPC · 一人教室工作台
+              <CompassMark size={18} />
+              氧气教室 · OPC 一人教室工作台
             </span>
             <span>
               ONE PERSON CLASS
               <i />
-              看见每一种发芽
+              从“制氧”到“育氧”
             </span>
           </footer>
         </main>
@@ -1346,7 +1403,7 @@ export default function App() {
           fallback={
             <div className="pocket-world-backdrop" role="status">
               <div className="pocket-world-loading">
-                <Loader2 className="spin" size={20} /> 正在展开 3D 口袋成长世界…
+                <Loader2 className="spin" size={20} /> 正在翻开绘本成长书…
               </div>
             </div>
           }
@@ -1371,13 +1428,14 @@ export default function App() {
       )}
       {workspaceTool && (
         <WorkspaceToolPanel
-          key={`${classId}-${workspaceTool.kind}-${workspaceTool.role || ""}-${workspaceTool.tab || ""}`}
+          key={`${classId}-${workspaceTool.kind}-${workspaceTool.skillId || ""}-${workspaceTool.tab || ""}-${workspaceTool.prompt || ""}`}
           tool={workspaceTool}
           classId={classId}
           children={children}
           canEdit={!submissionView && ["teacher", "reviewer", "admin"].includes(user.role)}
           notice={notice}
-          onAgentsChanged={() => setStudioVersion((v) => v + 1)}
+          onJumpDaily={() => { setWorkspaceTool(null); navigate("daily"); }}
+          onOpenObservationInput={() => { setWorkspaceTool(null); setNewRecord(true); }}
           onSimulateHandoffs={(pairs) => {
             const nowIso = new Date().toISOString();
             const generated: Handoff[] = pairs.map((pair, idx) => ({
@@ -1405,11 +1463,11 @@ export default function App() {
                 config.mode === "demo"
                   ? "本地试用 · 含合成示例"
                   : config.mode === "local"
-                    ? `${activeClassName} · 见芽 OPC 本机工作台`
+                    ? `${activeClassName} · 氧气教室本机工作台`
                     : "正式环境",
               ],
               [
-                "AI分析",
+                "智能分析",
                 config.ai_mode === "live" && config.model_configured
                   ? `${config.text_model || "模型"} · 已配置，按真实材料验收`
                   : "人工记录和规则辅助草稿可用",
@@ -1456,7 +1514,7 @@ export default function App() {
                 <p>添加照片、语音、短视频或文字；画面处理后对应幼儿姓名。</p>
               </li>
               <li>
-                <b>由AI整理完整故事</b>
+                <b>整理成完整故事</b>
                 <p>系统整理原始素材和可用转写，分别生成注意、识别、回应及教学建议。</p>
               </li>
               <li>
@@ -1480,6 +1538,13 @@ export default function App() {
             </button>
           </div>
         </Dialog>
+      )}
+      {workbenchCoachOpen && (
+        <ParentCoachModal
+          classId={classId}
+          onClose={() => setWorkbenchCoachOpen(false)}
+          notice={notice}
+        />
       )}
       {showNotifications && (
         <Dialog

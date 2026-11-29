@@ -1,15 +1,18 @@
 """Review a complete timeline without requiring a child or track assignment."""
 import base64
 from bisect import bisect_left, bisect_right
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
+import os
 from pathlib import Path
 import tempfile
 
-from . import ai, batch_vision, task_models
+from . import ai, batch_vision, skills_center, task_models
 from .agent_runtime import scope
 from .batch_ai import anonymous_text, digest
 from .config import original_media_allowed, settings
+from .db import SessionLocal
 from .identity import suggest_faces
 from .media import MediaError, Storage, jpeg, masked_image, read_video_frame, video_timestamps
 
@@ -181,8 +184,19 @@ def analyze_window(db, batch, media, video, timestamps, start, end, selection, s
         ])
     from .story_pipeline import bound_text, model_for
     prompt = bound_text('media') + '\n\n本系统视频取证输出约定（用以下字段承载原稿中的观察要求）\n' + PROMPT
-    save()
-    with scope(batch.class_id, batch.id, 'media', '整段视频音画关联'):
+    skill_override = skills_center.effective_skill_override_for_role(db, batch.class_id, 'media')
+    if skill_override:
+        prompt += '\n\n【本班「观察记录员」自定义专业要求（须严格遵守证据与 JSON 规范）】：\n' + skill_override
+    kb_hits = skills_center.hybrid_retrieve_knowledge(
+        db,
+        batch.class_id,
+        batch.notes or '视频观察 区域活动 行为取证',
+        mounted_groups=skills_center.mounted_kb_groups_for_role(db, batch.class_id, 'media'),
+        limit=3,
+    )
+    if save is not None:
+        save()
+    with scope(batch.class_id, batch.id, 'media', f'整段视频音画关联 · {start:.0f}-{end:.0f}s', kb_hits=kb_hits):
         output = ai.chat(settings().vision_model,
             [{'role':'system','content':prompt},{'role':'user','content':message}],
             purpose='vision',schema=SCHEMA,effort=task_models.effort_for('media',selection,'medium'),
@@ -231,17 +245,51 @@ def run(db, batch, media_list, save, *, selection=None, personal=False):
             source = Path(directory) / ('video'+Path(media.filename).suffix.lower())
             source.write_bytes(Storage().read(media.key))
             timestamps=video_timestamps(source)
-            for start,end in spans:
-                if start in done:
-                    continue
+            pending_spans = [(start, end) for start, end in spans if start not in done]
+            try:
+                shard_workers = max(1, min(4, int(os.environ.get('VIDEO_SHARD_WORKERS', '4'))))
+            except ValueError:
+                shard_workers = 4
+            if len(pending_spans) <= 1 or shard_workers == 1:
+                for start, end in pending_spans:
+                    percent=(23 if personal else 90)*finished/max(1,total)
+                    save(f'整段视频音画取证 · {start:.0f}–{end:.0f} 秒（{finished}/{total}区间已完成）',
+                         5+int(percent))
+                    done[start]=analyze_window(db,batch,media,source,timestamps,start,end,chosen,save)
+                    finished += 1
+                    report={**report,'segments':[done[key] for key in sorted(done)],'complete':len(done)==len(spans)}
+                    media.events={**media.events,'full_video':report}
+                    save()
+            else:
                 percent=(23 if personal else 90)*finished/max(1,total)
-                save(f'整段视频音画取证 · {start:.0f}–{end:.0f} 秒（{finished}/{total}区间已完成）',
+                save(f'4路并发整段视频音画取证 · 共 {len(pending_spans)} 段并行分析（{finished}/{total}区间已完成）',
                      5+int(percent))
-                done[start]=analyze_window(db,batch,media,source,timestamps,start,end,chosen,save)
-                finished += 1
-                report={**report,'segments':[done[key] for key in sorted(done)],'complete':len(done)==len(spans)}
-                media.events={**media.events,'full_video':report}
-                save()
+                batch_id, media_id = batch.id, media.id
+                def _worker_window(w_start, w_end):
+                    from .models import BatchMedia, ObservationBatch
+                    with SessionLocal() as wdb:
+                        w_batch = wdb.get(ObservationBatch, batch_id)
+                        w_media = wdb.get(BatchMedia, media_id)
+                        return w_start, analyze_window(wdb, w_batch, w_media, source, timestamps, w_start, w_end, chosen, None)
+                max_w = min(shard_workers, len(pending_spans))
+                first_error = None
+                with ThreadPoolExecutor(max_workers=max_w, thread_name_prefix='video-shard') as pool:
+                    futures = [pool.submit(_worker_window, s, e) for s, e in pending_spans]
+                    for fut in as_completed(futures):
+                        try:
+                            w_start, seg = fut.result()
+                        except Exception as err:
+                            if first_error is None:
+                                first_error = err
+                            continue
+                        done[w_start] = seg
+                        finished += 1
+                        report={**report,'segments':[done[key] for key in sorted(done)],'complete':len(done)==len(spans)}
+                        media.events={**media.events,'full_video':report}
+                        percent=(23 if personal else 90)*finished/max(1,total)
+                        save(f'4路并发视频取证 · 已完成 {finished}/{total} 区间', 5+int(percent))
+                if first_error is not None:
+                    raise first_error
 
 
 def story_inputs(media):

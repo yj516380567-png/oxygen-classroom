@@ -798,7 +798,7 @@ def _invoke_json(
     except ai.AnalysisError as err:
         # In live AI mode, NEVER disguise an AI outage/error as fake template text!
         if is_live or not allow_assisted_fallback:
-            raise HTTPException(503, f'AI 模型生成未完成：{err}') from None
+            raise HTTPException(503, f'模型生成未完成：{err}') from None
         return None, 'assisted-evidence', {}
 
 
@@ -1037,6 +1037,10 @@ def _execute_round(
     )
     next_seq = (turns[-1].seq if turns else 0) + 1
     next_round = session.round_count + 1
+    partial = [turn for turn in turns if turn.round_no == next_round]
+    teacher_already_saved = any(
+        turn.speaker_kind == 'teacher' and turn.content == teacher_message for turn in partial
+    )
     created_turns: list[DiscussionTurn] = []
 
     if override_participants is not None and session.mode != 'parent_coach':
@@ -1157,23 +1161,26 @@ def _execute_round(
         if not teacher_message:
             raise HTTPException(422, '请输入或语音说出你的回应内容，再继续下一轮演练')
 
-        t_turn = DiscussionTurn(
-            id=uid(),
-            session_id=session.id,
-            seq=next_seq,
-            round_no=next_round,
-            speaker_kind='teacher',
-            speaker_id=session.teacher_id,
-            speaker_name='我（教师演练）',
-            stance_label='教师现场回应',
-            content=teacher_message,
-            structured={},
-            model_used='teacher',
-        )
-        db.add(t_turn)
-        turns.append(t_turn)
-        created_turns.append(t_turn)
-        next_seq += 1
+        if not teacher_already_saved:
+            t_turn = DiscussionTurn(
+                id=uid(),
+                session_id=session.id,
+                seq=next_seq,
+                round_no=next_round,
+                speaker_kind='teacher',
+                speaker_id=session.teacher_id,
+                speaker_name='我（教师演练）',
+                stance_label='教师现场回应',
+                content=teacher_message,
+                structured={},
+                model_used='teacher',
+            )
+            db.add(t_turn)
+            from .table_sync import enqueue_discussion
+            enqueue_discussion(db, session, [t_turn])
+            turns.append(t_turn)
+            created_turns.append(t_turn)
+            next_seq += 1
 
         _compact_history_if_needed(session, turns)
         transcript = _format_recent_transcript(session, turns)
@@ -1253,8 +1260,8 @@ def _execute_round(
         session.updated_at = now()
         return created_turns
 
-    # 2. Dual / Roundtable / Child Review Mode (Open-Ended, Teacher-Paced)
-    if teacher_message:
+    # A retry resumes the unfinished round instead of duplicating saved turns.
+    if teacher_message and not teacher_already_saved:
         t_turn = DiscussionTurn(
             id=uid(),
             session_id=session.id,
@@ -1269,6 +1276,8 @@ def _execute_round(
             model_used='teacher',
         )
         db.add(t_turn)
+        from .table_sync import enqueue_discussion
+        enqueue_discussion(db, session, [t_turn])
         turns.append(t_turn)
         created_turns.append(t_turn)
         next_seq += 1
@@ -1279,16 +1288,19 @@ def _execute_round(
     redact_default = not original_media_allowed(session.class_id)
     ctx_text = (session.context_snapshot or {}).get('context_text', '')
     ev_refs = [e.get('ref', '') for e in (session.context_snapshot or {}).get('evidences', []) if e.get('ref')]
-    round_agent_turns: list[DiscussionTurn] = []
+    round_agent_turns = [turn for turn in partial if turn.speaker_kind == 'agent']
+    completed = {turn.speaker_id for turn in round_agent_turns}
 
     for agent in participants:
+        if agent['id'] in completed:
+            continue
         is_custom_model = (agent.get('model_id') or '').startswith('custom:')
         must_redact = redact_default or is_custom_model
         transcript = _format_recent_transcript(session, turns)
 
         sys_prompt = (
             f'{ANTI_FLUFF_CHARTER}\n\n'
-            f'你是见芽 OPC 一人教室中的「{agent["name"]}」（专业视角：{agent["stance_label"]} / {agent.get("title", "")}）。\n'
+            f'你是氧气教室中的「{agent["name"]}」（专业视角：{agent["stance_label"]} / {agent.get("title", "")}）。\n'
             f'{agent.get("prompt_text") or "请从本岗位真实职责出发给出客观、具体、可执行的分析与建议。"}\n'
             f'请严格返回 JSON：{{"evidence_refs": ["引用的记录编号如#OBS-..."], "position": "一句话核心客观判断", '
             f'"differs_from": "若与前序伙伴存在真实分歧请直说，无实质分歧则留空字符串", '
@@ -1341,6 +1353,8 @@ def _execute_round(
             usage=usage,
         )
         db.add(a_turn)
+        from .table_sync import enqueue_discussion
+        enqueue_discussion(db, session, [a_turn])
         db.commit()
         turns.append(a_turn)
         round_agent_turns.append(a_turn)
@@ -1478,8 +1492,7 @@ def create_discussion(
     db.add(session)
     db.commit()
 
-    if body.auto_start:
-        _execute_round(db, session)
+    new_turns = _execute_round(db, session) if body.auto_start else []
 
     audit(
         db,
@@ -1490,6 +1503,8 @@ def create_discussion(
         mode=session.mode,
         visibility=session.visibility,
     )
+    from .table_sync import enqueue_discussion
+    enqueue_discussion(db, session, [turn for turn in new_turns if turn.speaker_kind not in {'agent', 'teacher'}])
     db.commit()
 
     turns = (
@@ -1531,6 +1546,8 @@ def step_discussion(
         teacher_message=body.teacher_message,
         override_participants=body.participant_ids,
     )
+    from .table_sync import enqueue_discussion
+    enqueue_discussion(db, session, [turn for turn in new_turns if turn.speaker_kind not in {'agent', 'teacher'}])
     audit(db, teacher, 'discussion_stepped', session.id, class_id=session.class_id, round=session.round_count)
     db.commit()
     all_turns = (
@@ -1709,6 +1726,8 @@ def conclude_discussion(
     session.decision = decision
     session.status = 'concluded'
     session.updated_at = now()
+    from .table_sync import enqueue_discussion
+    enqueue_discussion(db, session)
     audit(
         db,
         teacher,
@@ -1731,7 +1750,10 @@ def delete_discussion(session_id: str, teacher=Depends(current_teacher), db: Ses
     require_editor(teacher)
     session = _require_session_access(db, session_id, teacher)
     cid = session.class_id
-    db.query(DiscussionTurn).filter_by(session_id=session.id).delete()
+    turns = db.query(DiscussionTurn).filter_by(session_id=session.id)
+    from .table_sync import enqueue_discussion
+    enqueue_discussion(db, session, turns, withdrawn=True)
+    turns.delete(synchronize_session=False)
     db.delete(session)
     audit(db, teacher, 'discussion_deleted', session_id, class_id=cid)
     db.commit()

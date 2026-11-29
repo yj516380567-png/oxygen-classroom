@@ -1,17 +1,25 @@
 import { useEffect, useState } from "react";
-import { Archive, BookOpen, Check, ImageIcon, Sparkles } from "lucide-react";
+import { Archive, ArrowUpRight, BookOpen, Check, ImageIcon, RefreshCw, Sparkles } from "lucide-react";
 import { api, post, submissionView, type Child } from "./api";
 import { Dialog } from "./visuals";
 import "./growth.css";
 
 type HandbookMedia = {id:string;url:string;kind?:"image"|"video";poster?:string;safe_url?:string};
 export type GrowthSource = {id:string;record_id:string;day:string;title:string;text:string;kind:string;
-  photos:HandbookMedia[];media?:HandbookMedia[];waiting?:boolean};
-type Period = {id:string;start:string;end:string;theme:string;version:number;type:"month"|"term";sections:Record<string,string>};
+  has_video?:boolean;activity?:string;photos:HandbookMedia[];media?:HandbookMedia[];waiting?:boolean};
+const kindLabels: Record<string,string> = {
+  observation: "观察记录",
+  care: "回应照护",
+  daily: "一日生活",
+  month: "月度手册",
+  upload: "手工上传",
+};
+const mediaEnabledTermSections = new Set(["work", "story", "trail", "change", "projects", "outdoors", "family"]);
+type Period = {id:string;start:string;end:string;theme:string;theme_intro?:string;version:number;type:"month"|"term";sections:Record<string,string>};
 type Moment = {source_id:string;caption:string;photo_id:string;media_id?:string};
 type Domain = {text:string;source_ids:string[]};
 type Content = {title:string;text:string;manual:string;source_ids:string[];moments:Moment[];domains:Record<string,Domain>};
-type Section = {version:number;state:"empty"|"draft"|"confirmed";content:Content};
+type Section = {version:number;state:"empty"|"draft"|"confirmed";content:Content;auto_synced?:boolean};
 type Rubric = {version:number;indicators:Record<string,string[]>};
 type Data = {period:Period;total:number;progress:Record<string,number>;rubric:Rubric;
   sections?:Record<string,Section>;evidence?:GrowthSource[]};
@@ -28,9 +36,10 @@ function MediaPreview({asset}:{asset:HandbookMedia}) {
 }
 const put=<T,>(path:string,body:unknown)=>api<T>(path,{method:"PUT",body:JSON.stringify(body)});
 
-export function GrowthHandbook({classId,children,initialChild,initialPeriod,canEdit,admin,onSource}: {
+export function GrowthHandbook({classId,children,initialChild,initialPeriod,canEdit,admin,onSource,onViewIn3D}: {
   classId:string;children:Child[];initialChild?:string;initialPeriod?:string;canEdit:boolean;admin:boolean;
   onSource:(record:GrowthSource,childId?:string)=>void;
+  onViewIn3D?:(target:"felt"|"archive")=>void;
 }) {
   const eligible=children.filter(child=>child.consent&&!child.withdrawn);
   const [period,setPeriod]=useState(initialPeriod||dateLocal().slice(0,7));
@@ -87,7 +96,7 @@ export function GrowthHandbook({classId,children,initialChild,initialPeriod,canE
       const result=await post<{content:Content;mode:string}>(
         "/growth/"+child+"/"+period+"/"+section+"/generate"+cls,{version:sectionRow.version,manual:draft.manual,moments:draft.moments});
       setDraft(result.content);setDirty(true);
-      setNotice(result.mode==="ai"?"AI 草稿已生成，核对后可保存或确认。":
+      setNotice(result.mode==="ai"?"智能草稿已生成，核对后可保存或确认。":
         result.mode==="insufficient"?"当前资料不足，可先补观察或手工记录。":"已提取可用的原始材料，请核对并补写。");
     }catch(issue){setError((issue as Error).message);}
     finally{setBusy("");}
@@ -104,18 +113,86 @@ export function GrowthHandbook({classId,children,initialChild,initialPeriod,canE
     }catch(issue){setError((issue as Error).message);}
     finally{setBusy("");}
   }
+  async function syncMonthFromObservations() {
+    if (busy || isTerm) return;
+    setBusy("sync"); setError(""); setNotice("");
+    try {
+      const res = await post<{ok:boolean;synced_children:number;synced_moments:number}>("/growth/sync-month" + idQuery, {});
+      const refreshed = await api<Data>("/growth" + idQuery + (child ? "&child_id=" + encodeURIComponent(child) : ""));
+      setData(refreshed);
+      setNotice(
+        res.synced_children > 0
+          ? `已将全班 ${res.synced_children} 位幼儿本月最新观察与照片同步进成长册（新增 ${res.synced_moments} 个成长瞬间）。`
+          : "本月所有已确认观察记录与照片均已同步至成长册。"
+      );
+    } catch (issue) {
+      setError((issue as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function autoMapHandbook(scope: "child" | "class", useAi: boolean) {
+    if (busy) return;
+    if (scope === "child" && !child) {
+      setError("请先选择幼儿");
+      return;
+    }
+    setBusy(scope === "child" ? "automap-child" : "automap-class");
+    setError("");
+    setNotice("");
+    try {
+      const res = await post<{
+        ok: boolean;
+        mode: string;
+        mapped_children: number;
+        mapped_sections: number;
+        mapped_media: number;
+        skipped_confirmed: number;
+      }>("/growth/auto-map" + idQuery, {
+        scope,
+        child_id: scope === "child" ? child : null,
+        use_ai: useAi,
+        overwrite_drafts: true,
+      });
+      const refreshed = await api<Data>("/growth" + idQuery + (child ? "&child_id=" + encodeURIComponent(child) : ""));
+      setData(refreshed);
+      setDirty(false);
+      const modeLabel = res.mode === "ai" ? "智能提取" : "自动规则映射";
+      if (scope === "child") {
+        setNotice(
+          res.mapped_sections > 0
+            ? `${modeLabel}已完成：自动将本学期观察记录、视频分析与照护实录映射进 ${res.mapped_sections} 个板块（关联 ${res.mapped_media} 份照片/视频），已确认板块自动保留。`
+            : "当前幼儿可映射板块均已确认或暂无新增资料。"
+        );
+      } else {
+        setNotice(
+          `全班批量映射完成：已为 ${res.mapped_children} 位幼儿自动填充 ${res.mapped_sections} 个学期板块草稿（含 ${res.mapped_media} 份影像，跳过 ${res.skipped_confirmed} 个教师已确认板块）。`
+        );
+      }
+    } catch (issue) {
+      setError((issue as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
   async function saveSettings() {
     if(!periodForm||busy)return;
     setBusy("settings");setError("");
     try{
-      const saved=await put<Period>("/growth/period"+idQuery,periodForm);
+      const saved=await put<Period>("/growth/period"+idQuery,{
+        version:periodForm.version,
+        start:periodForm.start,
+        end:periodForm.end,
+        theme:periodForm.theme,
+        theme_intro:periodForm.theme_intro||"",
+      });
       setData(current=>current&&({...current,period:saved}));
       if(admin&&rubricForm&&JSON.stringify(rubricForm.indicators)!==JSON.stringify(data?.rubric.indicators)){
         const rubric=await put<Rubric>("/growth/rubric"+cls,rubricForm);
         setData(current=>current&&({...current,rubric}));
       }
       const refreshed=await api<Data>("/growth"+idQuery+(child?"&child_id="+encodeURIComponent(child):""));
-      setData(refreshed);setSettings(false);setNotice("班级手册设置已保存。");
+      setData(refreshed);setSettings(false);setNotice("本月班级主题已保存，全班幼儿共享并已同步至 教室毛毡主题墙。");
     }catch(issue){setError((issue as Error).message);}
     finally{setBusy("");}
   }
@@ -189,17 +266,91 @@ export function GrowthHandbook({classId,children,initialChild,initialPeriod,canE
               onChange={e=>{if(e.target.value)setPeriod(e.target.value);}}/></label>}
         </div>
       </div>
-      {data&&<div className="growth-period">
-        <span>{data.period.start} 至 {data.period.end}{data.period.theme?" · "+data.period.theme:""}</span>
-        {canEdit&&<button type="button" className="button small" disabled={!canSwitch} onClick={()=>{
-          setPeriodForm(data.period);setRubricForm(structuredClone(data.rubric));setSettings(true);
-        }}>{isTerm?"设置学期日期":"设置本月主题"}</button>}
-      </div>}
-      {data&&<div className="growth-sections" aria-label="手册栏目">
+      {data && !isTerm && (
+        <div className="growth-class-theme-card">
+          <div className="growth-class-theme-copy">
+            <span className="growth-class-theme-badge">
+              全班共享主题 · {data.period.id} · 仅需填写 1 次，全班 {data.total} 位幼儿通用并同步至 3D 毛毡墙
+            </span>
+            <h3>{data.period.theme || "尚未设定本月班级主题"}</h3>
+            {data.period.theme_intro && <p>{data.period.theme_intro}</p>}
+          </div>
+          <div className="growth-class-theme-actions">
+            {canEdit && (
+              <button type="button" className="button small primary" disabled={!canSwitch} onClick={()=>{
+                setPeriodForm(data.period);setRubricForm(structuredClone(data.rubric));setSettings(true);
+              }}>编辑本月主题</button>
+            )}
+            {canEdit && (
+              <button type="button" className="button small" disabled={!!busy} onClick={()=>void syncMonthFromObservations()}>
+                <RefreshCw size={13} className={busy==="sync"?"spin":""}/> 同步观察入册
+              </button>
+            )}
+            {onViewIn3D && (
+              <button type="button" className="button small" onClick={()=>onViewIn3D("felt")}>
+                在 3D 毛毡墙查看 <ArrowUpRight size={13}/>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {data && isTerm && (
+        <div className="growth-class-theme-card growth-term-ai-card">
+          <div className="growth-class-theme-copy">
+            <span className="growth-class-theme-badge">
+              AI 学期全域智能映射 · {data.period.start} 至 {data.period.end}
+            </span>
+            <h3>自动从平时观察记录、视频分析、照护实录与月度手册直通 9 大板块</h3>
+            <p>
+              无需老师逐栏重复填写或手工挑选：打开即可预览系统自动归类的文字与照片/视频，也可一键调用 AI 为当前幼儿或全班 {data.total} 位幼儿批量生成并写入草稿（绝不覆盖已确认板块）。
+              {available.length > 0 ? ` 当前幼儿已汇聚 ${available.length} 条本学期真实素材。` : ""}
+            </p>
+          </div>
+          <div className="growth-class-theme-actions">
+            {canEdit && child && (
+              <button
+                type="button"
+                className="button small primary"
+                disabled={!!busy}
+                onClick={() => void autoMapHandbook("child", true)}
+              >
+                <Sparkles size={13} className={busy === "automap-child" ? "spin" : ""} />
+                {busy === "automap-child" ? "正在匹配全册记录…" : "一键匹配幼儿全册记录"}
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                className="button small"
+                disabled={!!busy}
+                onClick={() => void autoMapHandbook("class", false)}
+              >
+                <RefreshCw size={13} className={busy === "automap-class" ? "spin" : ""} />
+                {busy === "automap-class" ? "正在批量映射全班…" : `一键映射全班 ${data.total} 人`}
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                className="button small"
+                disabled={!canSwitch}
+                onClick={() => {
+                  setPeriodForm(data.period);
+                  setRubricForm(structuredClone(data.rubric));
+                  setSettings(true);
+                }}
+              >
+                设置学期日期
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {data&&<div className="growth-sections" aria-label="幼儿个人栏目">
         {Object.entries(data.period.sections).map(([id,title])=><button key={id} className={section===id?"active":""}
           disabled={!canSwitch&&section!==id} aria-pressed={section===id} onClick={()=>{setSection(id);setNotice("");}}>
           <span>{title}</span><strong>{data.progress[id]}/{data.total}</strong>
-          <small>{statuses[data.sections?.[id]?.state||"empty"]}</small>
+          <small>{data.sections?.[id]?.auto_synced?"已自动同步观察":statuses[data.sections?.[id]?.state||"empty"]}</small>
         </button>)}
       </div>}
     </section>
@@ -241,47 +392,57 @@ export function GrowthHandbook({classId,children,initialChild,initialPeriod,canE
             </article>;
           })}
         </div>}
-        {section==="moments"&&<div className="growth-moments">
-          {draft.moments.length<12&&canEdit&&<div className="growth-media-tools">
-            <label className="growth-upload">{busy==="upload"?"正在上传":"上传照片或视频"}
-              <input type="file" multiple accept="image/jpeg,image/png,image/webp,video/*"
-                onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void upload(files);}}/>
-            </label>
-            <label>从已有记录选择
-              <select value="" onChange={e=>addMoment(e.target.value)}><option value="">选择照片或视频所在的记录</option>
-                {available.filter(entry=>mediaFor(entry).length&&!draft.moments.some(m=>m.source_id===entry.id)).map(entry=>
-                  <option key={entry.id} value={entry.id}>{entry.day&&entry.day+" · "}{entry.title}</option>)}
-              </select>
-            </label>
-          </div>}
-          {draft.moments.map((item,index)=>{
-            const source=available.find(value=>value.id===item.source_id);
-            const choices=mediaFor(source);
-            const asset=choices.find(value=>value.id===(item.media_id||item.photo_id));
-            const alternatives=available.filter(entry=>mediaFor(entry).length&&!draft.moments.some(m=>m.source_id===entry.id));
-            return <article key={item.source_id}>
-              {asset?<MediaPreview asset={asset}/>:<div className="growth-photo-empty">素材待核对</div>}
-              <div><strong>{source?.title||"原始记录需核对"}</strong><small>{source?.day}</small></div>
-              <label>文字说明<textarea value={item.caption} maxLength={1200} rows={3}
-                onChange={e=>modifyMoment(index,{caption:e.target.value})}/></label>
-              {choices.length>1&&<label>更换同一记录的素材
-                <select value={item.media_id||item.photo_id} onChange={e=>{
-                  const selected=choices.find(value=>value.id===e.target.value);
-                  if(selected)modifyMoment(index,mediaFields(selected));
-                }}>
-                  {choices.map((p,n)=><option key={p.id} value={p.id}>{p.kind==="video"?"视频":"照片"} {n+1}</option>)}</select></label>}
-              {alternatives.length>0&&<label>更换资料
-                <select value="" onChange={e=>addMoment(e.target.value,index)}><option value="">选择其他记录</option>
-                  {alternatives.map(entry=><option key={entry.id} value={entry.id}>{entry.day} {entry.title}</option>)}
-                </select></label>}
-              <div className="button-row">
-                <button className="text-button" disabled={index===0} onClick={()=>moveMoment(index,-1)}>前移</button>
-                <button className="text-button" disabled={index===draft.moments.length-1} onClick={()=>moveMoment(index,1)}>后移</button>
-                <button className="text-button" onClick={()=>change({moments:draft.moments.filter(x=>x!==item)})}>移除</button>
+        {(section==="moments" || draft.moments.length > 0 || (isTerm && mediaEnabledTermSections.has(section))) && (
+          <div className="growth-moments-section">
+            {section !== "moments" && (
+              <div className="growth-moments-header">
+                <strong>本栏关联照片与视频（已从平时观察/视频记录自动映射）</strong>
+                <small>可直接增删或调整顺序，无需反复翻找原素材</small>
               </div>
-            </article>;
-          })}
-        </div>}
+            )}
+            <div className="growth-moments">
+              {draft.moments.length<12&&canEdit&&<div className="growth-media-tools">
+                <label className="growth-upload">{busy==="upload"?"正在上传":"上传照片或视频"}
+                  <input type="file" multiple accept="image/jpeg,image/png,image/webp,video/*"
+                    onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void upload(files);}}/>
+                </label>
+                <label>从已有记录选择
+                  <select value="" onChange={e=>addMoment(e.target.value)}><option value="">选择照片或视频所在的记录</option>
+                    {available.filter(entry=>mediaFor(entry).length&&!draft.moments.some(m=>m.source_id===entry.id)).map(entry=>
+                      <option key={entry.id} value={entry.id}>{entry.day&&entry.day+" · "}{entry.title}</option>)}
+                  </select>
+                </label>
+              </div>}
+              {draft.moments.map((item,index)=>{
+                const source=available.find(value=>value.id===item.source_id);
+                const choices=mediaFor(source);
+                const asset=choices.find(value=>value.id===(item.media_id||item.photo_id));
+                const alternatives=available.filter(entry=>mediaFor(entry).length&&!draft.moments.some(m=>m.source_id===entry.id));
+                return <article key={item.source_id}>
+                  {asset?<MediaPreview asset={asset}/>:<div className="growth-photo-empty">素材待核对</div>}
+                  <div><strong>{source?.title||"原始记录需核对"}</strong><small>{source?.day}{source?.has_video?" · 含视频分析":""}</small></div>
+                  <label>文字说明<textarea value={item.caption} maxLength={1200} rows={3}
+                    onChange={e=>modifyMoment(index,{caption:e.target.value})}/></label>
+                  {choices.length>1&&<label>更换同一记录的素材
+                    <select value={item.media_id||item.photo_id} onChange={e=>{
+                      const selected=choices.find(value=>value.id===e.target.value);
+                      if(selected)modifyMoment(index,mediaFields(selected));
+                    }}>
+                      {choices.map((p,n)=><option key={p.id} value={p.id}>{p.kind==="video"?"视频":"照片"} {n+1}</option>)}</select></label>}
+                  {alternatives.length>0&&<label>更换资料
+                    <select value="" onChange={e=>addMoment(e.target.value,index)}><option value="">选择其他记录</option>
+                      {alternatives.map(entry=><option key={entry.id} value={entry.id}>{entry.day} {entry.title}</option>)}
+                    </select></label>}
+                  <div className="button-row">
+                    <button className="text-button" disabled={index===0} onClick={()=>moveMoment(index,-1)}>前移</button>
+                    <button className="text-button" disabled={index===draft.moments.length-1} onClick={()=>moveMoment(index,1)}>后移</button>
+                    <button className="text-button" onClick={()=>change({moments:draft.moments.filter(x=>x!==item)})}>移除</button>
+                  </div>
+                </article>;
+              })}
+            </div>
+          </div>
+        )}
         <label>教师补充材料<textarea value={draft.manual} rows={3} maxLength={3200}
           placeholder={section==="fitness"?"只填写实际测量数据、单位及测量日期。":"可补入本栏目还未进入工作台的事实和来源。"}
           onChange={e=>change({manual:e.target.value})}/></label>
@@ -290,8 +451,15 @@ export function GrowthHandbook({classId,children,initialChild,initialPeriod,canE
         <summary>查看依据 · 已引用 {references.size} 条</summary>
         {available.length===0&&<p>本时段没有可提取的记录。</p>}
         {available.slice(0,70).map(item=><article key={item.id} className="growth-source">
-          <div><strong>{item.title}</strong><small>{item.day}{references.has(item.id)?" · 已引用":""}</small>
-          <p>{item.text}</p></div>
+          <div>
+            <strong>{item.title}</strong>
+            <small>
+              <span className="growth-kind-badge">{item.has_video ? "视频分析" : (kindLabels[item.kind] || item.kind)}</span>
+              {item.day ? " · " + item.day : ""}
+              {references.has(item.id)?" · 已引用":""}
+            </small>
+            <p>{item.text}</p>
+          </div>
           {item.kind!=="upload"&&<button className="text-button" onClick={()=>onSource(item,child)}>打开原记录</button>}
           {canEdit&&section!=="moments"&&<label className="growth-reference"><input type="checkbox"
             checked={draft.source_ids.includes(item.id)} disabled={!!busy} onChange={e=>change({
@@ -310,7 +478,10 @@ export function GrowthHandbook({classId,children,initialChild,initialPeriod,canE
           <label>学期开始<input type="date" value={periodForm.start} onChange={e=>setPeriodForm({...periodForm,start:e.target.value})}/></label>
           <label>学期结束<input type="date" value={periodForm.end} onChange={e=>setPeriodForm({...periodForm,end:e.target.value})}/></label>
         </div>:<>
-          <label>本月主题<input value={periodForm.theme} maxLength={160} onChange={e=>setPeriodForm({...periodForm,theme:e.target.value})}/></label>
+          <p className="muted">本月主题对全班所有幼儿生效，保存后将同步展示在 实景教室右侧毛毡主题墙顶部。</p>
+          <label>本月班级主题<input value={periodForm.theme} placeholder="例：秋日里的好奇微光 · 自然与建构" maxLength={160} onChange={e=>setPeriodForm({...periodForm,theme:e.target.value})}/></label>
+          <label>全班主题导语（选填，全班共享）<textarea rows={3} maxLength={2400} placeholder="简述本月班级共同探究的线索与方向，所有幼儿的月度手册自动引用……"
+            value={periodForm.theme_intro||""} onChange={e=>setPeriodForm({...periodForm,theme_intro:e.target.value})}/></label>
           {admin&&rubricForm&&<details><summary>五大领域指标</summary><p>拿到园方指标后按领域填写，每行一项。</p>
             {domains.map(name=><label key={name}>{name}<textarea rows={2}
               value={(rubricForm.indicators[name]||[]).join("\n")}
@@ -348,7 +519,7 @@ export function ChildArchive({classId,child,onClose,onSource,onHandbook,onPocket
         <div className="button-row">
           {onPocketWorld && child.consent && !child.withdrawn && (
             <button className="button primary" onClick={() => { onClose(); onPocketWorld(); }}>
-              <Sparkles size={16} /> 3D 口袋成长世界
+              <Sparkles size={16} /> 家长绘本成长书
             </button>
           )}
           <button className={onPocketWorld ? "button" : "button primary"} onClick={()=>onHandbook()}><BookOpen size={16}/>月度成长手册</button>

@@ -9,16 +9,16 @@ import re
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import Boolean, DateTime, String, case, select, update
+from sqlalchemy import Boolean, DateTime, String, and_, case, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from . import care, care_media, daily
+from . import care, care_media, daily, dingtalk_sync_data
 from .config import original_media_allowed, settings
 from .db import Base, SessionLocal, get_db
 from .dingtalk_bridge import BridgeError, dictionaries, inspect_identity, run_dws
 from .models import Child, Observation, SupportAction, Teacher, now
-from .security import audit, current_teacher, redact, require_class
+from .security import audit, current_teacher, redact, require_class, require_editor
 
 router = APIRouter(prefix='/api/table-sync')
 SHANGHAI = ZoneInfo('Asia/Shanghai')
@@ -33,6 +33,7 @@ class SyncEntry(Base):
     kind: Mapped[str] = mapped_column(String(20), primary_key=True)
     identifier: Mapped[str] = mapped_column(String(64), primary_key=True)
     class_id: Mapped[str] = mapped_column(String(64), index=True)
+    scope_owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default='pending', index=True)
     revision: Mapped[int] = mapped_column(default=1)
     withdrawn: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -166,22 +167,43 @@ def unscheduled_observations(db, class_id):
     )
 
 
-def enqueue(db,kind,row,*,withdrawn=False):
-    if kind=='care':
-        if not care_binding(row.class_id) and not db.get(SyncEntry,('care',row.id)):
+def enqueue(db, kind, row, *, withdrawn=False, class_id=None, owner_id=None):
+    class_id = class_id or row.class_id
+    current = db.get(SyncEntry, (kind, row.id))
+    if kind in dingtalk_sync_data.SCHEMA:
+        if not dingtalk_sync_data.target_for(class_id, kind, owner_id):
             return
-    elif not target_class(row.class_id):
+    elif kind == 'care':
+        if not care_binding(class_id) and not current:
+            return
+    elif not target_class(class_id):
         return
-    current = db.get(SyncEntry,(kind,row.id))
-    if current and withdrawn and current.withdrawn:
+    if current and (current.scope_owner != owner_id or (withdrawn and current.withdrawn)):
         return
     if current:
-        db.execute(update(SyncEntry).where(SyncEntry.kind==kind,SyncEntry.identifier==row.id).values(
-            revision=SyncEntry.revision+1, withdrawn=withdrawn,
-            status=case((SyncEntry.status.in_(('sending','check','unknown')),SyncEntry.status),else_='pending'),
+        db.execute(update(SyncEntry).where(SyncEntry.kind == kind, SyncEntry.identifier == row.id).values(
+            revision=SyncEntry.revision + 1, withdrawn=withdrawn,
+            status=case((SyncEntry.status.in_(('sending', 'check', 'unknown')), SyncEntry.status), else_='pending'),
             updated_at=now(), error=''))
     elif not withdrawn:
-        db.add(SyncEntry(kind=kind,identifier=row.id,class_id=row.class_id))
+        db.add(SyncEntry(kind=kind, identifier=row.id, class_id=class_id, scope_owner=owner_id))
+
+
+def enqueue_chat(db, thread, messages=(), *, withdrawn=False):
+    queue_records(db, 'chat', 'chat_message', thread, messages, thread.teacher_id, withdrawn)
+
+
+def enqueue_discussion(db, session, turns=(), *, withdrawn=False):
+    queue_records(db, 'discussion', 'discussion_turn', session, turns,
+                  dingtalk_sync_data.owner_for_discussion(session), withdrawn)
+
+
+def queue_records(db, parent_kind, child_kind, parent, children, owner, withdrawn):
+    if dingtalk_sync_data.target_for(parent.class_id, parent_kind, owner):
+        enqueue(db, parent_kind, parent, owner_id=owner, withdrawn=withdrawn)
+    if dingtalk_sync_data.target_for(parent.class_id, child_kind, owner):
+        for child in children:
+            enqueue(db, child_kind, child, class_id=parent.class_id, owner_id=owner, withdrawn=withdrawn)
 
 
 def withdraw_observation(db,row):
@@ -205,6 +227,8 @@ def safe_text(value,db,class_id):
 
 
 def payload(db, entry):
+    if entry.kind in dingtalk_sync_data.SCHEMA:
+        return dingtalk_sync_data.snapshot(db, entry)
     fields = dict.fromkeys(care.SYNC_FIELDS+care.SYNC_EXTENSIONS[:-1] if entry.kind=='care' else FIELDS[entry.kind],'')
     fields.update(key=f'{entry.kind}:{entry.identifier}',revision=str(entry.revision),state='已撤回')
     if entry.withdrawn:
@@ -263,17 +287,19 @@ def records(data, *, bounded=False):
     return results[0]
 
 
-def verify_class_scope(db, admin, profile, base_id, class_id):
-    authorized={teacher.ding_user_id for teacher in db.query(Teacher).filter_by(active=True)
-                if teacher.ding_user_id and class_id in teacher.class_ids}
+def verify_class_scope(db, admin, profile, base_id, class_id, *, owner=None):
+    authorized = {owner.ding_user_id} if owner else {
+        teacher.ding_user_id for teacher in db.query(Teacher).filter_by(active=True)
+        if teacher.ding_user_id and class_id in teacher.class_ids
+    }
     share=run_dws(admin.id,['drive','permission','get-setting','--node',base_id],profile=profile,timeout=12)
     acl=run_dws(admin.id,['drive','permission','list','--node',base_id,'--limit','50'],profile=profile,timeout=12)
     permissions=acl.get('permissions')
     if (not verified(share) or not verified(acl)
             or share.get('shareScope',{}).get('visibility')!='PRIVATE'
-            or acl.get('hasMore') or acl.get('truncated') or not permissions
+            or acl.get('hasMore') or acl.get('nextCursor') or acl.get('truncated') or not permissions
             or any(item.get('type')!='USER' or item.get('id') not in authorized or item.get('outer') for item in permissions)):
-        raise BridgeError('请核对钉钉空间的班级访问范围')
+        raise BridgeError('个人对话表必须仅向本人开放' if owner else '请核对钉钉空间的班级访问范围')
 
 
 def verify_fields(admin, base_args, profile, field_ids, attachment=None):
@@ -351,6 +377,14 @@ def process_next():
                 bindings.setdefault(class_id,[]).append('care')
     except (ValueError,TypeError,KeyError):
         pass
+    extra = dingtalk_sync_data.bindings()
+    if extra:
+        with SessionLocal() as db:
+            for class_id, kind, owner in db.query(
+                SyncEntry.class_id, SyncEntry.kind, SyncEntry.scope_owner,
+            ).filter(SyncEntry.kind.in_(dingtalk_sync_data.SCHEMA)).distinct():
+                if dingtalk_sync_data.target_for(class_id, kind, owner):
+                    bindings.setdefault(class_id, []).append(kind)
     return any(process_class(class_id,kinds) for class_id,kinds in bindings.items())
 
 
@@ -360,6 +394,13 @@ def process_class(class_id,kinds):
     with SessionLocal() as db:
         daily.lock_class(db,class_id)
         queue=db.query(SyncEntry).filter(SyncEntry.class_id==class_id,SyncEntry.kind.in_(kinds))
+        available = [item for item in queue.with_entities(SyncEntry.kind, SyncEntry.scope_owner).distinct()
+                     if item.kind not in dingtalk_sync_data.SCHEMA
+                     or dingtalk_sync_data.target_for(class_id, item.kind, item.scope_owner)]
+        if not available:
+            return False
+        queue = queue.filter(or_(*(and_(SyncEntry.kind == kind, SyncEntry.scope_owner == owner)
+                                   for kind, owner in available)))
         active=queue.filter_by(status='sending').first()
         if active:
             if active.updated_at.replace(tzinfo=active.updated_at.tzinfo or timezone.utc)>now()-timedelta(minutes=5):
@@ -385,18 +426,32 @@ def process_class(class_id,kinds):
         attempted=False
         allow_retry=False
         try:
-            is_care=row.kind=='care'
-            target=care_binding(class_id) if is_care else targets()[row.kind]
-            admin=db.get(Teacher,target['teacher_id'] if is_care else config.aitable_teacher_id)
-            if not admin or not admin.active or admin.role!='admin' or class_id not in admin.class_ids:
-                raise BridgeError('请绑定有当前班级权限的管理员账号')
-            fields=target['fields']
-            base_id=target['base_id'] if is_care else config.aitable_base_id
-            args=['--base-id',base_id,'--table-id',target['table_id']]
-            profile=inspect_identity(admin)['profile']
-            care_scope=care_binding(class_id)
-            if (is_care and original_media_allowed(class_id)) or (care_scope and care_scope['base_id']==base_id and care_scope.get('form_id')):
-                verify_class_scope(db,admin,profile,base_id,class_id)
+            is_care = row.kind == 'care'
+            extended = row.kind in dingtalk_sync_data.SCHEMA
+            owner_id = row.scope_owner
+            if extended:
+                target = dingtalk_sync_data.target_for(class_id, row.kind, owner_id)
+            elif is_care:
+                target = care_binding(class_id)
+            else:
+                target = targets()[row.kind]
+            if not target:
+                raise BridgeError('钉钉同步绑定已停用')
+            admin = db.get(Teacher, target.get('teacher_id', config.aitable_teacher_id))
+            if (not admin or not admin.active
+                    or (not owner_id and (class_id not in admin.class_ids or admin.role != 'admin'))):
+                raise BridgeError('同步账号没有当前班级的访问权限')
+            fields = target['fields']
+            base_id = target.get('base_id', config.aitable_base_id)
+            args = ['--base-id', base_id, '--table-id', target['table_id']]
+            profile = inspect_identity(admin)['profile']
+            care_scope = care_binding(class_id)
+            if (extended or (is_care and original_media_allowed(class_id))
+                    or (care_scope and care_scope['base_id'] == base_id and care_scope.get('form_id'))):
+                if owner_id:
+                    verify_class_scope(db, admin, profile, base_id, class_id, owner=admin)
+                else:
+                    verify_class_scope(db, admin, profile, base_id, class_id)
             db.commit()
             attachment=fields.get('attachments') if is_care else None
             if is_care and desired and not attachment:
@@ -467,7 +522,11 @@ def process_class(class_id,kinds):
 def status(class_id:str,teacher=Depends(current_teacher),db:Session=Depends(get_db)):
     require_class(teacher,class_id)
     setup = setup_state(class_id)
-    query=db.query(SyncEntry).filter(SyncEntry.class_id==class_id,SyncEntry.kind.in_(FIELDS))
+    query = db.query(SyncEntry).filter(
+        SyncEntry.class_id == class_id,
+        SyncEntry.kind.in_((*FIELDS, *dingtalk_sync_data.SCHEMA)),
+        (SyncEntry.scope_owner.is_(None)) | (SyncEntry.scope_owner == teacher.id),
+    )
     counts=Counter(state for (state,) in query.with_entities(SyncEntry.status))
     rows=query.order_by(SyncEntry.updated_at.desc()).limit(30).all()
     missing = []
@@ -476,8 +535,88 @@ def status(class_id:str,teacher=Depends(current_teacher),db:Session=Depends(get_
                    for identifier, title in unscheduled_observations(db, class_id)
                    .with_entities(Observation.id, Observation.title).order_by(Observation.reviewed_at.desc()).limit(30)]
     return {'configured':setup in {'ready','paused'}, 'enabled':setup=='ready', 'setup':setup,
-            'admin':teacher.role=='admin','counts':dict(counts), 'unscheduled':missing,'entries':[
-        {'kind':row.kind,'id':row.identifier,'status':row.status,'error':row.error,'allow_retry':row.allow_retry} for row in rows]}
+            'admin':teacher.role=='admin','counts':dict(counts), 'unscheduled':missing,
+            'personal_available': teacher.role in {'teacher', 'reviewer', 'admin'},
+            'class_data_bound': class_id in dingtalk_sync_data.bindings().get('classes', {}),
+            'private_data_bound': teacher.id in dingtalk_sync_data.bindings().get('private', {}),
+            'entries':[
+        {'kind':row.kind,'id':row.identifier,'status':row.status,'error':row.error,'allow_retry':row.allow_retry, 'personal':bool(row.scope_owner)} for row in rows]}
+
+
+@router.post('/class-data/queue')
+def queue_class_data(class_id: str, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    return queue_history(class_id, teacher, db, personal=False)
+
+
+@router.post('/private-data/queue')
+def queue_private_data(class_id: str, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    require_editor(teacher)
+    return queue_history(class_id, teacher, db, personal=True)
+
+
+@router.post('/{scope}/setup')
+def setup_extended_sync(scope: str, class_id: str, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    from .dingtalk_sync_setup import provision
+
+    require_class(teacher, class_id)
+    require_editor(teacher)
+    if scope not in {'class-data', 'private-data'}:
+        raise HTTPException(404, '找不到同步范围')
+    personal = scope == 'private-data'
+    if not personal and teacher.role != 'admin':
+        raise HTTPException(403, '请由管理员绑定班级表格')
+    try:
+        result = provision(db, teacher, class_id, personal=personal)
+    except BridgeError as error:
+        raise HTTPException(409, str(error)) from None
+    audit(db, teacher, 'dingtalk_tables_bound', class_id, personal=personal, tables=result['tables'])
+    db.commit()
+    return {**result, **queue_history(class_id, teacher, db, personal=personal)}
+
+
+def queue_history(class_id, teacher, db, *, personal):
+    from .agent_models import AgentChatMessage, AgentChatThread, DiscussionSession, DiscussionTurn
+
+    require_class(teacher, class_id)
+    if not personal and teacher.role != 'admin':
+        raise HTTPException(403, '请由管理员补同步班级资料')
+    owner = teacher.id if personal else None
+    kinds = dingtalk_sync_data.PRIVATE_KINDS if personal else dingtalk_sync_data.CLASS_KINDS
+    enabled = {kind for kind in kinds if dingtalk_sync_data.target_for(class_id, kind, owner)}
+    if not enabled:
+        raise HTTPException(409, '请先完成对应钉钉私有表的绑定')
+
+    daily.lock_class(db, class_id)
+    queued = set(db.query(SyncEntry.kind, SyncEntry.identifier).filter_by(
+        class_id=class_id, scope_owner=owner,
+    ).all())
+    inserted = 0
+
+    def add(kind, rows):
+        nonlocal inserted
+        if kind not in enabled:
+            return
+        for row in rows:
+            if (kind, row.id) not in queued:
+                enqueue(db, kind, row, class_id=class_id, owner_id=owner)
+                inserted += 1
+
+    if personal:
+        chats = db.query(AgentChatThread).filter_by(class_id=class_id, teacher_id=owner)
+        add('chat', chats)
+        add('chat_message', db.query(AgentChatMessage).filter(AgentChatMessage.thread_id.in_(
+            chats.with_entities(AgentChatThread.id).statement,
+        )))
+    else:
+        add('child', db.query(Child).filter_by(class_id=class_id, consent=True, withdrawn_at=None))
+
+    for session in db.query(DiscussionSession).filter_by(class_id=class_id):
+        if dingtalk_sync_data.owner_for_discussion(session) == owner:
+            add('discussion', [session])
+            add('discussion_turn', db.query(DiscussionTurn).filter_by(session_id=session.id))
+    audit(db, teacher, 'dingtalk_history_queued', class_id, personal=personal, count=inserted)
+    db.commit()
+    return {'queued': inserted}
 
 
 @router.post('/care/{identifier}/resync')
@@ -486,8 +625,8 @@ def resync_care(identifier:str,teacher=Depends(current_teacher),db:Session=Depen
     if not row or row.deleted_at:
         raise HTTPException(404,'找不到照护记录')
     require_class(teacher,row.class_id)
-    if teacher.role!='admin':
-        raise HTTPException(403,'请由管理员处理钉钉同步')
+    if teacher.role != 'admin':
+        raise HTTPException(403, '请由管理员处理钉钉同步')
     if not original_media_allowed(row.class_id) or care_setup_state(row.class_id)!='ready':
         raise HTTPException(409,'本班钉钉表尚未启用原片同步')
     daily.lock_class(db,row.class_id)
@@ -534,8 +673,11 @@ def check(kind:str,identifier:str,retry:bool=False,teacher=Depends(current_teach
     if not row:
         raise HTTPException(404,'找不到同步记录')
     require_class(teacher,row.class_id)
-    if teacher.role!='admin':
-        raise HTTPException(403,'请由管理员处理钉钉同步')
+    if row.scope_owner:
+        if row.scope_owner != teacher.id:
+            raise HTTPException(404, '找不到同步记录')
+    elif teacher.role != 'admin':
+        raise HTTPException(403, '请由管理员处理钉钉同步')
     if row.status not in {'unknown','failed'}:
         raise HTTPException(409,'同步状态已变化，请刷新')
     if retry and not (row.status=='unknown' and row.allow_retry):

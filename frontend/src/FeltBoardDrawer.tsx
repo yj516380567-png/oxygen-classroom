@@ -166,6 +166,7 @@ export function FeltBoardDrawer({
   activeWall,
   onSwitchWall,
   monthTheme,
+  onThemeChange,
   pins,
   localOnly,
   selectedPinId,
@@ -185,6 +186,7 @@ export function FeltBoardDrawer({
   activeWall: "right" | "left";
   onSwitchWall: (wall: "right" | "left") => void;
   monthTheme: string;
+  onThemeChange?: (nextTheme: string) => void;
   pins: FeltPin[];
   localOnly: boolean;
   selectedPinId?: string | null;
@@ -198,7 +200,10 @@ export function FeltBoardDrawer({
   onClose: () => void;
   notice: (msg: string, error?: boolean) => void;
 }) {
-  const [mode, setMode] = useState<"photo" | "note" | "record">("photo");
+  const [mode, setMode] = useState<"record" | "photo" | "note">("record");
+  const [editingTheme, setEditingTheme] = useState(false);
+  const [themeDraft, setThemeDraft] = useState(monthTheme);
+  const [themeBusy, setThemeBusy] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [color, setColor] = useState<string>(NOTE_COLORS[0].hex);
@@ -549,6 +554,28 @@ export function FeltBoardDrawer({
     }
   }
 
+  useEffect(() => {
+    setThemeDraft(monthTheme);
+  }, [monthTheme]);
+
+  async function saveInlineTheme() {
+    if (!canEdit || themeBusy) return;
+    setThemeBusy(true);
+    try {
+      const res = await api<{ theme: string }>("/office/felt-board/theme", {
+        method: "PUT",
+        body: JSON.stringify({ class_id: classId, theme: themeDraft.trim() }),
+      });
+      onThemeChange?.(res.theme);
+      setEditingTheme(false);
+      notice("本月班级主题已更新，已同步至《幼儿成长册》与 教室毛毡墙");
+    } catch (err) {
+      notice((err as Error).message || "更新本月主题失败", true);
+    } finally {
+      setThemeBusy(false);
+    }
+  }
+
   return (
     <aside className="felt-board-drawer" aria-label="毛毡主题墙布置面板">
       <button
@@ -561,19 +588,48 @@ export function FeltBoardDrawer({
       </button>
 
       <header className="felt-drawer-head">
-        <span className="office-eyebrow">CLASSROOM FELT WALL</span>
+        <span className="office-eyebrow">教室与工作台同步</span>
         <h2>毛毡主题墙</h2>
-        <p>选好照片或便签后，移动鼠标在 3D 毛毡墙上轻点一下就能直接钉好。</p>
+        <p>主题与《幼儿成长册》共用同一份数据；精选观察钉上墙后，点击墙面卡片可直达原记录。</p>
       </header>
 
       <div className="felt-theme-sync">
-        <div>
-          <small>本月同步主题</small>
-          <strong>{monthTheme || "尚未设定本月主题"}</strong>
-        </div>
-        <button type="button" className="felt-theme-link" onClick={onOpenGrowth}>
-          去成长手册设定 <ArrowUpRight size={13} />
-        </button>
+        {editingTheme ? (
+          <div className="felt-theme-inline-edit">
+            <input
+              type="text"
+              maxLength={120}
+              value={themeDraft}
+              placeholder="输入本月全班共享主题…"
+              onChange={(e) => setThemeDraft(e.target.value)}
+            />
+            <div className="felt-theme-inline-btns">
+              <button type="button" className="button small primary" disabled={themeBusy} onClick={() => void saveInlineTheme()}>
+                {themeBusy ? "保存中…" : "保存并同步"}
+              </button>
+              <button type="button" className="text-button" onClick={() => { setEditingTheme(false); setThemeDraft(monthTheme); }}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div>
+              <small>本月全班主题 · 同步自幼儿成长册</small>
+              <strong>{monthTheme || "尚未设定本月主题"}</strong>
+            </div>
+            <div className="felt-theme-actions">
+              {canEdit && (
+                <button type="button" className="felt-theme-link" onClick={() => setEditingTheme(true)}>
+                  修改主题
+                </button>
+              )}
+              <button type="button" className="felt-theme-link" onClick={onOpenGrowth}>
+                成长册 <ArrowUpRight size={12} />
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {localOnly && (
@@ -585,29 +641,16 @@ export function FeltBoardDrawer({
       <div className="felt-drawer-scroll">
         {canEdit && (
           <section className="felt-compose-card">
-            <div className="felt-wall-switch" role="group" aria-label="选择张贴墙面">
-              <span>张贴墙面</span>
-              <div className="felt-wall-pills">
-                <button
-                  type="button"
-                  aria-pressed={activeWall === "right"}
-                  className={activeWall === "right" ? "active" : ""}
-                  onClick={() => onSwitchWall("right")}
-                >
-                  右侧毛毡墙
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={activeWall === "left"}
-                  className={activeWall === "left" ? "active" : ""}
-                  onClick={() => onSwitchWall("left")}
-                >
-                  左侧毛毡墙
-                </button>
-              </div>
-            </div>
-
             <div className="felt-mode-tabs" role="tablist" aria-label="张贴内容类型">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "record"}
+                className={mode === "record" ? "active" : ""}
+                onClick={() => setMode("record")}
+              >
+                <BookOpen size={14} /> 精选观察上墙
+              </button>
               <button
                 type="button"
                 role="tab"
@@ -625,15 +668,6 @@ export function FeltBoardDrawer({
                 onClick={() => setMode("note")}
               >
                 <StickyNote size={14} /> 贴便签
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "record"}
-                className={mode === "record" ? "active" : ""}
-                onClick={() => setMode("record")}
-              >
-                <BookOpen size={14} /> 钉工作台
               </button>
             </div>
 
@@ -728,88 +762,115 @@ export function FeltBoardDrawer({
                 />
               )}
 
-              <div className="felt-meta-row">
-                {mode !== "photo" && (
-                  <div className="felt-colors" aria-label="便签底色">
-                    {NOTE_COLORS.map((swatch) => (
+              <details className="felt-advanced">
+                <summary>
+                  位置、墙面与大小设置 · {activeWall === "left" ? "左侧墙" : "右侧主墙"} · {Math.round(pinScale * 100)}%
+                </summary>
+                <div className="felt-advanced-body">
+                  <div className="felt-wall-switch" role="group" aria-label="选择张贴墙面">
+                    <span>墙面</span>
+                    <div className="felt-wall-pills">
                       <button
                         type="button"
-                        key={swatch.hex}
-                        title={swatch.label}
-                        aria-label={`便签颜色：${swatch.label}`}
-                        aria-pressed={color === swatch.hex}
-                        className={color === swatch.hex ? "chosen" : ""}
-                        style={{ background: swatch.hex }}
-                        onClick={() => setColor(swatch.hex)}
-                      />
-                    ))}
+                        aria-pressed={activeWall === "right"}
+                        className={activeWall === "right" ? "active" : ""}
+                        onClick={() => onSwitchWall("right")}
+                      >
+                        右侧主墙
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={activeWall === "left"}
+                        className={activeWall === "left" ? "active" : ""}
+                        onClick={() => onSwitchWall("left")}
+                      >
+                        左侧作品墙
+                      </button>
+                    </div>
                   </div>
-                )}
-                <select
-                  aria-label="点击墙面卡片跳转页面"
-                  value={selectedObsId ? "observation" : linkKind || ""}
-                  disabled={!!selectedObsId}
-                  onChange={(e) => {
-                    setLinkKind(e.target.value as FeltPin["link_kind"]);
-                    setLinkId("");
-                  }}
-                >
-                  <option value="">仅墙面展示（不跳转）</option>
-                  <option value="growth">点击跳转 · 成长手册</option>
-                  <option value="research">点击跳转 · 班级教研</option>
-                  <option value="care">点击跳转 · 回应性照护</option>
-                  <option value="daily">点击跳转 · 今日班况</option>
-                </select>
-              </div>
-
-              <div className="felt-size-control">
-                <div className="felt-size-head">
-                  <span>照片 / 贴片大小</span>
-                  <strong>{Math.round(pinScale * 100)}%</strong>
-                </div>
-                <div className="felt-size-presets">
-                  {SIZE_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      className={Math.abs(pinScale - preset.scale) < 0.05 ? "active" : ""}
-                      onClick={() => setPinScale(preset.scale)}
+                  <div className="felt-meta-row">
+                    {mode !== "photo" && (
+                      <div className="felt-colors" aria-label="便签底色">
+                        {NOTE_COLORS.map((swatch) => (
+                          <button
+                            type="button"
+                            key={swatch.hex}
+                            title={swatch.label}
+                            aria-label={`便签颜色：${swatch.label}`}
+                            aria-pressed={color === swatch.hex}
+                            className={color === swatch.hex ? "chosen" : ""}
+                            style={{ background: swatch.hex }}
+                            onClick={() => setColor(swatch.hex)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <select
+                      aria-label="点击墙面卡片跳转页面"
+                      value={selectedObsId ? "observation" : linkKind || ""}
+                      disabled={!!selectedObsId}
+                      onChange={(e) => {
+                        setLinkKind(e.target.value as FeltPin["link_kind"]);
+                        setLinkId("");
+                      }}
                     >
-                      {preset.label}
-                    </button>
-                  ))}
-                  <input
-                    type="range"
-                    min={0.6}
-                    max={1.8}
-                    step={0.05}
-                    value={pinScale}
-                    aria-label="调节新贴片尺寸"
-                    onChange={(e) => setPinScale(clampPinScale(Number(e.target.value)))}
-                  />
+                      <option value="">仅墙面展示（不跳转）</option>
+                      <option value="growth">点击跳转 · 幼儿成长册</option>
+                      <option value="research">点击跳转 · 班级教研</option>
+                      <option value="care">点击跳转 · 回应性照护</option>
+                      <option value="daily">点击跳转 · 今日班况</option>
+                    </select>
+                  </div>
+                  <div className="felt-size-control">
+                    <div className="felt-size-head">
+                      <span>贴片尺寸</span>
+                      <strong>{Math.round(pinScale * 100)}%</strong>
+                    </div>
+                    <div className="felt-size-presets">
+                      {SIZE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={Math.abs(pinScale - preset.scale) < 0.05 ? "active" : ""}
+                          onClick={() => setPinScale(preset.scale)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={1.8}
+                        step={0.05}
+                        value={pinScale}
+                        aria-label="调节新贴片尺寸"
+                        onChange={(e) => setPinScale(clampPinScale(Number(e.target.value)))}
+                      />
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </details>
 
               <div className="felt-action-row">
                 <button
                   type="button"
                   className="button primary felt-submit"
                   disabled={busy}
-                  onClick={startWallPlacement}
-                >
-                  {busy ? <Loader2 size={15} className="spin" /> : <MousePointerClick size={15} />}
-                  去{activeWall === "left" ? "左侧" : "右侧"}毛毡墙点一下钉好
-                </button>
-                <button
-                  type="button"
-                  className="felt-quick-auto"
-                  disabled={busy}
                   onClick={() => {
                     const spot = nextAutoSpot(pins, activeWall);
                     void commitPinAt(spot.x, spot.y, activeWall, pinScale);
                   }}
                 >
-                  自动找空位直接钉
+                  {busy ? <Loader2 size={15} className="spin" /> : <Pin size={15} />}
+                  一键钉上{activeWall === "left" ? "左侧" : "右侧"}毛毡墙
+                </button>
+                <button
+                  type="button"
+                  className="felt-quick-auto"
+                  disabled={busy}
+                  onClick={startWallPlacement}
+                >
+                  <MousePointerClick size={13} /> 自选墙面位置
                 </button>
               </div>
             </div>

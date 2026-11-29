@@ -1,32 +1,76 @@
 import { ArrowUpRight, Compass as CompassIcon, Plus, X } from "lucide-react";
 import { ReactNode, useEffect, useRef } from "react";
 import { Sector } from "./api";
+import {
+  OXYGEN_WORDMARK_D,
+  OXYGEN_WORDMARK_RATIO,
+  OXYGEN_WORDMARK_VIEWBOX,
+} from "./oxygenWordmarkPath";
 
+/** Direction A — Modern Geometric Breathing O₂ Emblem (forest orb + layered mist-aqua crescents + warm ochre dot) */
 export function CompassMark({ size = 36 }: { size?: number }) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 40 40"
+      viewBox="0 0 44 44"
       fill="none"
       aria-hidden="true"
+      className="o2-brand-mark"
     >
-      <circle
-        cx="20"
-        cy="20"
-        r="16"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        opacity=".55"
-      />
-      <path d="M24 7 22.5 22.5 7 26 17.5 17.5 24 7Z" fill="currentColor" />
-      <path
-        d="m16 33 1.5-15.5L33 14 22.5 22.5 16 33Z"
-        fill="currentColor"
-        opacity=".42"
-      />
-      <circle cx="20" cy="20" r="2.5" fill="#f6f7f2" />
+      <circle cx="21.4" cy="21.8" r="15.8" fill="#b4e0d4" className="o2-ring-outer" />
+      <circle cx="19.3" cy="20.1" r="13.8" fill="#88cbb9" className="o2-ring-mid" />
+      <circle cx="17.1" cy="18.4" r="11.5" fill="#1e5641" className="o2-ring-core" />
+      <circle cx="36.2" cy="35.8" r="3.4" fill="#dfa54e" className="o2-dot-sun" />
     </svg>
+  );
+}
+
+/** Bespoke Q-rounded vector wordmark for "氧气教室" (adapts cleanly to light & dark themes via currentColor) */
+export function OxygenWordmark({ height = 20 }: { height?: number }) {
+  const width = Math.round(height * OXYGEN_WORDMARK_RATIO * 10) / 10;
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={OXYGEN_WORDMARK_VIEWBOX}
+      fill="none"
+      role="img"
+      aria-label="氧气教室"
+      className="o2-wordmark"
+    >
+      <path fillRule="evenodd" fill="currentColor" d={OXYGEN_WORDMARK_D} />
+    </svg>
+  );
+}
+
+/** Unified Option-A Brand Lockup: Geometric O₂ Emblem + Q-rounded 氧气教室 + hairline OPC pill + ONE PERSON CLASS */
+export function OxygenBrandLockup({
+  variant = "topbar",
+  classPill,
+}: {
+  variant?: "topbar" | "sidebar" | "hero";
+  classPill?: string;
+}) {
+  const markSize = variant === "hero" ? 56 : variant === "sidebar" ? 34 : 36;
+  const wordHeight = variant === "hero" ? 28 : variant === "sidebar" ? 17 : 18.5;
+  return (
+    <span className={`o2-lockup o2-lockup-${variant}`}>
+      <CompassMark size={markSize} />
+      <span className="o2-lockup-type">
+        <span className="o2-lockup-top">
+          <OxygenWordmark height={wordHeight} />
+          <em className="o2-opc-pill">OPC</em>
+        </span>
+        <small className="o2-lockup-sub">ONE PERSON CLASS</small>
+      </span>
+      {classPill && (
+        <>
+          <i className="o2-lockup-sep" aria-hidden="true" />
+          <span className="office-class-pill">{classPill}</span>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -170,7 +214,7 @@ export function Dialog({
       >
         <header className="dialog-header">
           <div>
-            <span className="eyebrow">见芽 OPC · ONE PERSON CLASS</span>
+            <span className="eyebrow">班级工作台</span>
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>

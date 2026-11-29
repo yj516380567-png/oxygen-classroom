@@ -33,6 +33,7 @@ import { Dialog, Tag } from "./visuals";
 import { LearningStory, StoryEvidence } from "./LearningStory";
 import { FamilyTalkCard } from "./FamilyTalkCard";
 import { DualBuddyPanel } from "./DualBuddyPanel";
+import { cleanActivityLabel } from "./spatialIntelligence";
 import { observationModels, TaskModelReceipt } from "./WorkspaceTools";
 import { tableSyncLabels } from "./WorkspaceData";
 
@@ -834,7 +835,7 @@ export function ObservationDetail({
       title={row?.title || "打开观察记录"}
       subtitle={
         row
-          ? `${row.child_name} · ${row.activity} · ${dateLabel(row.observed_at)}`
+          ? `${row.child_name} · ${cleanActivityLabel(row.activity, row.title, row.notes)} · ${dateLabel(row.observed_at)}`
           : "正在读取材料"
       }
       onClose={onClose}
@@ -852,7 +853,6 @@ export function ObservationDetail({
               {stageLabels[row.stage]}
             </Tag>
             <span>{row.source}</span>
-            <span>记录版本 {row.version}</span>
           </div>
           <div className="dialog-body">
             {editingEvidence ? (
@@ -944,7 +944,7 @@ export function ObservationDetail({
                       {row.assets.some(asset=>asset.status!=="ready")?
                         <button className="button primary" disabled={busy}
                           onClick={()=>mutate(`/observations/${id}/prepare`,{version:row.version})}>处理照片和音视频</button>:
-                        <button className="button primary" disabled={busy} onClick={generateDraft}>由 AI 整理</button>}
+                        <button className="button primary" disabled={busy} onClick={generateDraft}>智能整理</button>}
                     </div>
                   </div>
                 )}
@@ -1045,64 +1045,67 @@ export function ObservationDetail({
                   </div>
                 )}
                 {["review", "confirmed"].includes(row.stage) && (
-                  <>
-                    {row.table_sync&&!submissionView&&<p className="muted">钉钉同步 · {tableSyncLabels[row.table_sync]}</p>}
-                    <LearningStory observation={row} value={analysis} onChange={setAnalysis} readOnly={!canEdit}/>
-                    {roster.some((c) => c.id === row.child_id && c.consent && !c.withdrawn) && (
-                      <DualBuddyPanel
-                        classId={row.class_id}
-                        anchorKind="observation"
-                        anchorId={row.id}
-                        topic={`${row.activity} · ${row.title}`}
-                        childMeta={{
-                          id: row.child_id,
-                          name: row.child_name,
-                          code: roster.find((c) => c.id === row.child_id)?.code || "",
-                        }}
-                        evidences={[
-                          {
-                            ref: `#OBS-${row.id.slice(0, 6).toUpperCase()}`,
-                            kind: "observation",
-                            id: row.id,
-                            title: row.title,
-                            activity: row.activity,
-                            snippet: analysis.story?.notice || row.notes || "",
-                          },
-                        ]}
-                        canEdit={canEdit && !submissionView}
-                        adoptLabel="结束讨论 · 采纳并写入支持计划"
-                        onAdopt={({ actions }) => {
-                          if (!actions.length) return;
-                          setAnalysis((cur) => ({
-                            ...cur,
-                            supports: [
-                              ...(cur.supports || []),
-                              {
-                                title: "双搭子教研采纳支持",
-                                suggestion: actions.join("；"),
-                                question: "明日对应时段跟进观察：幼儿是否出现新的自主调节或同伴互动线索？",
-                                strategy: "双视角快评采纳",
-                              },
-                            ],
-                          }));
-                        }}
+                  <div className="obs-detail-grid">
+                    <div className="obs-detail-main">
+                      {row.table_sync&&!submissionView&&<p className="muted">钉钉同步 · {tableSyncLabels[row.table_sync]}</p>}
+                      <LearningStory observation={row} value={analysis} onChange={setAnalysis} readOnly={!canEdit}/>
+                      {!row.provenance.research_version&&<p className="story-version-note">这份原稿由早期规则生成。下方“按新版重新生成”会采用原研究的27个观测点，原稿仍保留。</p>}
+                      <StoryEvidence observation={row} assets={row.assets} analysis={analysis} notes={submissionView?(row.safe_notes||""):row.notes}/>
+                      <TaskModelReceipt selection={row.provenance.model_selection}
+                        snapshot={row.provenance.model_snapshot} actual={observationModels(row)}/>
+                      <div className="story-regenerate"><div><strong>用原研究重新整理这份素材</strong><p>保留当前原稿，生成一份关联草稿，再由你确认。</p></div><button className="button" disabled={busy||submissionView} onClick={regenerate}><RefreshCw size={16}/>调整配置并重新生成</button></div>
+                    </div>
+                    <aside className="obs-detail-aside" aria-label="教研与家园延伸">
+                      {roster.some((c) => c.id === row.child_id && c.consent && !c.withdrawn) && (
+                        <DualBuddyPanel
+                          classId={row.class_id}
+                          anchorKind="observation"
+                          anchorId={row.id}
+                          topic={`${cleanActivityLabel(row.activity, row.title, row.notes)} · ${row.title}`}
+                          childMeta={{
+                            id: row.child_id,
+                            name: row.child_name,
+                            code: roster.find((c) => c.id === row.child_id)?.code || "",
+                          }}
+                          evidences={[
+                            {
+                              ref: `#OBS-${row.id.slice(0, 6).toUpperCase()}`,
+                              kind: "observation",
+                              id: row.id,
+                              title: row.title,
+                              activity: cleanActivityLabel(row.activity, row.title, row.notes),
+                              snippet: analysis.story?.notice || row.notes || "",
+                            },
+                          ]}
+                          canEdit={canEdit && !submissionView}
+                          adoptLabel="结束讨论 · 采纳并写入支持计划"
+                          onAdopt={({ actions }) => {
+                            if (!actions.length) return;
+                            setAnalysis((cur) => ({
+                              ...cur,
+                              supports: [
+                                ...(cur.supports || []),
+                                {
+                                  title: "双搭子教研采纳支持",
+                                  suggestion: actions.join("；"),
+                                  question: "明日对应时段跟进观察：幼儿是否出现新的自主调节或同伴互动线索？",
+                                  strategy: "双视角快评采纳",
+                                },
+                              ],
+                            }));
+                          }}
+                          notice={notice}
+                        />
+                      )}
+                      <FamilyTalkCard
+                        observation={{ ...row, analysis }}
+                        consented={Boolean(
+                          roster.find((c) => c.id === row.child_id && c.consent && !c.withdrawn),
+                        )}
                         notice={notice}
                       />
-                    )}
-                    <FamilyTalkCard
-                      observation={{ ...row, analysis }}
-                      consented={Boolean(
-                        roster.find((c) => c.id === row.child_id && c.consent && !c.withdrawn),
-                      )}
-                      notice={notice}
-                    />
-                    {!row.provenance.research_version&&<p className="story-version-note">这份原稿由早期规则生成。下方“按新版重新生成”会采用原研究的27个观测点，原稿仍保留。</p>}
-                    <StoryEvidence observation={row} assets={row.assets} analysis={analysis} notes={submissionView?(row.safe_notes||""):row.notes}/>
-                    <TaskModelReceipt selection={row.provenance.model_selection}
-                      snapshot={row.provenance.model_snapshot} actual={observationModels(row)}/>
-                    <div className="story-regenerate"><div><strong>用原研究重新整理这份素材</strong><p>保留当前原稿，生成一份关联草稿，再由你确认。</p></div><button className="button" disabled={busy||submissionView} onClick={regenerate}><RefreshCw size={16}/>调整配置并重新生成</button></div>
-
-                  </>
+                    </aside>
+                  </div>
                 )}
               </>
             )}

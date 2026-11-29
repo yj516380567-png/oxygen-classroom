@@ -466,7 +466,7 @@ export async function runAgentCollaboration(
         agent_name: agent.name,
         title: agent.title,
         model: agent.model_id || "等待后台重启接通真实模型",
-        output: `【协作链路预览 · 第 ${idx + 1} 棒】${agent.name}（${agent.title}）已收到任务：“${instruction.slice(0, 60)}${instruction.length > 60 ? "…" : ""}”。当前后台服务尚未重启加载 /api/office/agents/collaborate，重启服务后将按此顺序调用真实模型与知识库完成接力生成。`,
+        output: `【协作链路预览 · 第 ${idx + 1} 棒】${agent.name}（${agent.title}）已收到任务：“${instruction.slice(0, 60)}${instruction.length > 60 ? "…" : ""}”。当前服务仅提供流程预览。`,
         handoff_to: next?.id ?? null,
         handoff_to_name: next?.name ?? null,
         duration_ms: 0,

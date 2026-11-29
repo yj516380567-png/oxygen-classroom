@@ -619,11 +619,21 @@ def extract_draft(body,teacher,db,*,selected_model=None,business_id=None,effort=
     for child in sorted(children, key=lambda child: len(child.name), reverse=True):
         safe_text = safe_text.replace(child.name, f"幼儿{child.code}")
     safe_text = redact(safe_text, db)
-    from . import office_studio
+    from . import office_studio, skills_center
     prompt = office_studio.effective_role_prompt(db, body.class_id, 'daily')
+    skill_ov = skills_center.effective_skill_override_for_role(db, body.class_id, 'daily')
+    if skill_ov and skill_ov not in prompt:
+        prompt += '\n\n【本班「照护与家园助手」自定义要求】：\n' + skill_ov
+    daily_kb_hits = skills_center.hybrid_retrieve_knowledge(
+        db,
+        body.class_id,
+        safe_text,
+        mounted_groups=skills_center.mounted_kb_groups_for_role(db, body.class_id, 'daily'),
+        limit=4,
+    )
     try:
         from .agent_runtime import scope
-        with scope(body.class_id, business_id or body.class_id, "daily", "提取教师实录中的生活字段"):
+        with scope(body.class_id, business_id or body.class_id, "daily", "提取教师实录中的生活字段", kb_hits=daily_kb_hits):
           result = chat(
             settings().text_model,
             [

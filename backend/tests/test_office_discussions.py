@@ -1,6 +1,7 @@
 from datetime import timedelta
 import secrets
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.config import settings
@@ -110,6 +111,39 @@ def test_open_ended_roundtable_teacher_interjection_and_felt_pin_writeback(clien
     # Verify pin actually exists on felt board
     board = client.get(f'/api/office/felt-board?class_id={class_id}')
     assert any(p['id'] == cjson['felt_pin']['id'] for p in board.json()['pins'])
+
+
+def test_roundtable_opens_before_generation_and_resumes_after_failure(client, monkeypatch):
+    from app import office_discussions
+
+    calls = []
+
+    def generate(*args, role_id, **kwargs):
+        calls.append(role_id)
+        if len(calls) == 2:
+            raise HTTPException(503, '模型暂不可用')
+        return {'content': '先补一次现场观察。'}, 'codex', {}
+
+    monkeypatch.setattr(office_discussions, '_invoke_json', generate)
+    opened = client.post('/api/office/discussions', json={
+        'class_id': 'demo-class', 'mode': 'roundtable', 'topic': '区角安排',
+        'participant_ids': ['notice', 'research'], 'auto_start': False,
+    })
+    assert opened.status_code == 200
+    assert opened.json()['turns'] == []
+    assert calls == []
+
+    path = f"/api/office/discussions/{opened.json()['id']}"
+    body = {'teacher_message': '先看儿童怎样交换材料。'}
+    assert client.post(f'{path}/step', json=body).status_code == 503
+    partial = client.get(path).json()
+    assert [turn['speaker_kind'] for turn in partial['turns']] == ['teacher', 'agent']
+    assert partial['round_count'] == 0
+
+    finished = client.post(f'{path}/step', json=body).json()['session']
+    assert finished['round_count'] == 1
+    assert calls == ['notice', 'research', 'research']
+    assert [turn['speaker_kind'] for turn in finished['turns']] == ['teacher', 'agent', 'agent']
 
 
 def test_parent_coach_forced_private_isolation(client):

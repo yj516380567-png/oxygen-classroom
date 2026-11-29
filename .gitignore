@@ -17,6 +17,7 @@ deploy/certs/
 
 # Historical screenshots that may contain real classroom / child visuals
 docs/acceptance/
+generated_images/
 
 # Python & Node build/dependency artifacts
 .venv/

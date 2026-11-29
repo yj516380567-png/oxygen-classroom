@@ -22,6 +22,9 @@ from .table_sync import router as sync_router
 from .care import router as care_router
 from .care_media import router as care_media_router
 from .growth import router as growth_router
+from .skills_center import router as skills_router
+from .parent_tour import router as parent_tour_router
+from . import parent_tour_voice
 
 
 @asynccontextmanager
@@ -39,7 +42,10 @@ async def lifespan(app):
 
         with SessionLocal() as db:
             seed(db)
-    yield
+    try:
+        yield
+    finally:
+        parent_tour_voice.close()
 
 
 app = FastAPI(
@@ -100,11 +106,15 @@ app.include_router(sync_router)
 app.include_router(care_router)
 app.include_router(care_media_router)
 app.include_router(growth_router)
+app.include_router(skills_router)
+app.include_router(parent_tour_router)
 
 frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if frontend.exists():
     if (frontend / 'office').exists():
         app.mount('/office', StaticFiles(directory=frontend / 'office'), name='office-assets')
+    if (frontend / 'models').exists():
+        app.mount('/models', StaticFiles(directory=frontend / 'models'), name='classroom-models')
     app.mount(
         "/assets", StaticFiles(directory=frontend / "assets"), name="frontend-assets"
     )
@@ -113,4 +123,9 @@ if frontend.exists():
     def frontend_page(path: str):
         if path.startswith("api/"):
             raise HTTPException(404)
-        return FileResponse(frontend / "index.html")
+        if path == "oxygen-logo.svg" and (frontend / "oxygen-logo.svg").is_file():
+            return FileResponse(frontend / "oxygen-logo.svg", media_type="image/svg+xml")
+        return FileResponse(
+            frontend / "index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )

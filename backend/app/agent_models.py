@@ -23,8 +23,57 @@ class AgentCall(Base):
     model: Mapped[str] = mapped_column(String(100), default='')
     usage: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str] = mapped_column(Text, default='')
+    prompt_snapshot: Mapped[str] = mapped_column(Text, default='')
+    kb_hits: Mapped[list] = mapped_column(JSON, default=list)
+    response_text: Mapped[str] = mapped_column(Text, default='')
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SkillConfig(Base):
+    """Class-scoped clean natural-language Skill definition & explicit knowledge mounting."""
+    __tablename__ = 'office_skill_configs'
+    __table_args__ = (UniqueConstraint('class_id', 'skill_id'),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    skill_id: Mapped[str] = mapped_column(String(48), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(120), default='')
+    prompt_text: Mapped[str] = mapped_column(Text, default='')
+    mounted_kb_groups: Mapped[list] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AgentChatThread(Base):
+    """Persistent multi-session conversation thread inside Oxygen Classroom."""
+    __tablename__ = 'agent_chat_threads'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    class_id: Mapped[str] = mapped_column(String(64), index=True)
+    teacher_id: Mapped[str] = mapped_column(String(64), index=True)
+    skill_id: Mapped[str] = mapped_column(String(48), default='curator', index=True)
+    title: Mapped[str] = mapped_column(String(160), default='新对话')
+    mounted_kb_groups: Mapped[list] = mapped_column(JSON, default=list)
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    anchor_kind: Mapped[str] = mapped_column(String(32), default='free')
+    anchor_id: Mapped[str] = mapped_column(String(80), default='')
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AgentChatMessage(Base):
+    """Individual user or assistant turn with explicit KB citation hits and Codex call link."""
+    __tablename__ = 'agent_chat_messages'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)
+    thread_id: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(16), default='user')
+    skill_id: Mapped[str] = mapped_column(String(48), default='')
+    content: Mapped[str] = mapped_column(Text, default='')
+    kb_hits: Mapped[list] = mapped_column(JSON, default=list)
+    codex_call_id: Mapped[str] = mapped_column(String(64), default='')
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class OfficeTask(Base):

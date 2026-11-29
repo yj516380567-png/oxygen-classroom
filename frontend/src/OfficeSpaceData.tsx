@@ -1,4 +1,4 @@
-import { Archive, ArrowUpRight, Compass, LayoutList, Sparkles } from "lucide-react";
+import { Archive, ArrowUpRight, BookOpen, Compass, LayoutList, Sparkles, Tv } from "lucide-react";
 import { Dialog, GrowthCompass } from "./visuals";
 import { useState } from "react";
 import {
@@ -54,6 +54,17 @@ export function SpaceShortcuts({
           </button>
         );
       })}
+      <button
+        type="button"
+        title="查看与切换教室墙面智慧大屏（今日雷达 / 精彩瞬间 / 照护一练）"
+        onClick={() => onSelect({ kind: "activity" })}
+      >
+        <Tv size={14} />
+        智慧大屏
+        {(snapshot.data?.tv_feed?.alert_count || 0) > 0 && (
+          <b>{snapshot.data?.tv_feed?.alert_count}</b>
+        )}
+      </button>
     </nav>
   );
 }
@@ -84,14 +95,14 @@ export function SpaceDataDialog({
   );
   const values = workflowValues(snapshot);
   const notes: Record<SpacePlace, string> = {
-    felt: "班级右侧毛毡主题墙贴片",
+    felt: "同步自工作台 ·《幼儿成长册》本月全班主题与精选观察上墙",
     archives: data
-      ? `本班 ${data.children_archives?.length ?? 0} 个档案盒`
-      : "按幼儿查阅已确认记录",
-    workflow: "场景任务与观察记录的当前进度",
+      ? `同步自工作台 · 本班 ${data.children_archives?.length ?? 0} 位幼儿成长册（点击翻阅绘本成长书）`
+      : "同步自工作台 · 按幼儿翻阅成长册与已确认记录",
+    workflow: "同步自工作台 · 观察任务、方桌待审核与归档进度",
     coverage: data
-      ? `近 ${data.window_days} 天 · ${data.window_total} 条已确认观察`
-      : "近 30 天已确认观察",
+      ? `同步自工作台 · 近 ${data.window_days} 天成长罗盘覆盖（${data.window_total} 条已确认观察）`
+      : "同步自工作台 · 近 30 天成长罗盘观察覆盖",
   };
   return (
     <Dialog title={spaceLabels[place]} subtitle={notes[place]} onClose={onClose}>
@@ -117,36 +128,40 @@ export function SpaceDataDialog({
             {children.length ? (
               <ol className="office-archive-list">
                 {children.map((entry) => (
-                  <li key={entry.id} className="office-archive-row">
+                  <li key={entry.id} className={`office-archive-row ${entry.count > 0 ? "has-stories" : ""}`}>
                     <button
                       type="button"
                       className="office-archive-main"
-                      onClick={() =>
-                        onSelect({ kind: "child-archive", id: entry.id })
-                      }
+                      onClick={() => {
+                        if (entry.available && onPocketWorld) {
+                          onClose();
+                          onPocketWorld(entry.id);
+                        } else {
+                          onSelect({ kind: "child-archive", id: entry.id });
+                        }
+                      }}
                     >
-                      <Archive size={18} />
+                      <BookOpen size={18} />
                       <span>
                         <strong>{entry.name}</strong>
                         <small>
                           {entry.available
-                            ? `${entry.count} 条观察 · 查看个人档案`
+                            ? entry.count > 0
+                              ? `${entry.count} 个成长瞬间 · 翻开绘本成长书`
+                              : "待发第一芽 · 翻开看看"
                             : "采集授权待确认"}
                         </small>
                       </span>
                     </button>
-                    {entry.available && onPocketWorld && (
+                    {entry.available && (
                       <button
                         type="button"
                         className="office-pocket-pill"
-                        title={`进入 ${entry.name} 的 3D 口袋成长世界`}
-                        onClick={() => {
-                          onClose();
-                          onPocketWorld(entry.id);
-                        }}
+                        title={`查看 ${entry.name} 的教师档案底稿`}
+                        onClick={() => onSelect({ kind: "child-archive", id: entry.id })}
                       >
-                        <Sparkles size={13} />
-                        <span>口袋世界</span>
+                        <Archive size={13} />
+                        <span>底稿</span>
                       </button>
                     )}
                   </li>

@@ -9,7 +9,7 @@ const isUnmountedRoute = (err: unknown) => {
 
 function unwrapApiError(err: unknown): never {
   if (isUnmountedRoute(err)) {
-    throw new Error("后台服务尚未加载多伙伴 AI 讨论接口，请重启本地服务以连接真实生成式 AI 模型");
+    throw new Error("讨论服务接口暂不可用，请联系管理员核对后台版本");
   }
   throw err;
 }
@@ -337,6 +337,21 @@ export async function createDiscussion(
   } catch (err) {
     unwrapApiError(err);
   }
+}
+
+export function readDiscussion(sessionId: string, signal?: AbortSignal) {
+  return api<DiscussionSession>(`/office/discussions/${encodeURIComponent(sessionId)}`, { signal });
+}
+
+export async function startDiscussion(
+  classId: string,
+  input: Parameters<typeof createDiscussion>[1],
+  onOpened: (session: DiscussionSession) => void,
+) {
+  const session = await createDiscussion(classId, { ...input, auto_start: false });
+  onOpened(session);
+  const result = await stepDiscussion(classId, session, { participant_ids: input.participant_ids });
+  return result.session;
 }
 
 export async function stepDiscussion(

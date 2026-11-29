@@ -33,7 +33,7 @@ from .agent_models import (
 from .media import Storage
 from .agent_prompts import REGISTRY, role_prompt, prompt_catalog
 from .agent_runtime import scope
-from .codex_engine import availability
+from .codex_engine import availability, max_parallel_slots
 from .story_pipeline import VERSION as STORY_VERSION, model_for
 from .config import original_media_allowed, settings
 from .db import SessionLocal, get_db
@@ -161,7 +161,7 @@ def state(class_id: str, teacher=Depends(current_teacher), db: Session=Depends(g
                   for c in calls if c.provider=='workflow' and c.status=='succeeded' and c.role in dynamic_handoffs][:30],
         prompt_version=STORY_VERSION, research_version=research.VERSION,
         sample=settings().office_sample or settings().app_mode=='demo',
-        limits={'model_tasks':2,'local_media_tasks':1,'files':10,'seconds':180,'megabytes':100})
+        limits={'model_tasks':max_parallel_slots(),'local_media_tasks':3,'files':10,'seconds':180,'megabytes':100})
 
 
 @router.get('/scene-data')
@@ -193,6 +193,7 @@ def scene_data(class_id: str, teacher=Depends(current_teacher), db: Session=Depe
     current_month=datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y-%m')
     period_row=db.get(growth.GrowthPeriod,(class_id,current_month))
     felt_rows=active_felt_pins(db, class_id)
+    tv_feed=_build_tv_feed(db, class_id, children, archived)
     return {
         'children_archives':[{'id':child.id,'name':child.name if child.consent else '幼儿 '+child.code,
             'code':child.code,'count':counts_by_child.get(child.id,0),'available':bool(child.consent)} for child in children],
@@ -206,8 +207,135 @@ def scene_data(class_id: str, teacher=Depends(current_teacher), db: Session=Depe
         'month_period':current_month,
         'month_theme':period_row.theme if period_row else '',
         'felt_pins':[felt_pin_view(pin) for pin in felt_rows],
+        'tv_feed':tv_feed,
         'sectors':[{key:sector[key] for key in ('id','name','color','clues')} |
                    {'count':counts[sector['id']]} for sector in research.SECTORS],
+    }
+
+
+def _build_tv_feed(db: Session, class_id: str, children: list[Child], archived_query) -> dict:
+    """Assemble live 3-channel data for the 3D classroom wall smart TV (radar, moments, daily care challenge)."""
+    from . import care_cases
+    from .models import Asset, DailyRecord
+
+    originals = original_media_allowed(class_id)
+    child_by_id = {c.id: c for c in children}
+
+    # Channel 1: Live care anomaly radar + today's attendance & pending observations
+    radar = care_cases.scan_daily_radar(db, class_id, window_days=7)
+    latest_day = radar['summary']['latest_day']
+    present_today = (
+        db.query(DailyRecord)
+        .filter_by(class_id=class_id, day=latest_day, attendance='present')
+        .count()
+    )
+    pending_obs = (
+        db.query(Observation)
+        .join(Child, Child.id == Observation.child_id)
+        .filter(
+            Observation.class_id == class_id,
+            Observation.stage == 'review',
+            Observation.deleted_at.is_(None),
+            Child.consent.is_(True),
+            Child.withdrawn_at.is_(None),
+        )
+        .count()
+    )
+
+    # Channel 2: Confirmed observation photo moments + child quotes for gallery slideshow
+    recent_obs = (
+        archived_query.order_by(Observation.observed_at.desc(), Observation.id.desc())
+        .limit(24)
+        .all()
+    )
+    moments = []
+    for obs in recent_obs:
+        assets = (
+            db.query(Asset)
+            .filter_by(observation_id=obs.id, kind='image')
+            .order_by(Asset.id.asc())
+            .all()
+        )
+        photo_url = ''
+        for asset in assets:
+            if not originals and not asset.privacy_reviewed:
+                continue
+            frames = asset.frames or []
+            if frames:
+                frame = frames[0]
+                if originals and frame.get('raw_key'):
+                    photo_url = f'/api/assets/{asset.id}/frames/0?variant=raw'
+                    break
+                if frame.get('analysis_usable', True) and frame.get('safe_key'):
+                    photo_url = f'/api/assets/{asset.id}/frames/0?variant=safe'
+                    break
+            elif originals:
+                photo_url = f'/api/assets/{asset.id}/content'
+                break
+        if not photo_url:
+            continue
+        analysis = obs.analysis or {}
+        quotes = [
+            str(q.get('text') or '').strip()
+            for q in (analysis.get('quotes') or [])
+            if isinstance(q, dict) and str(q.get('text') or '').strip()
+        ]
+        notice_txt = str(((analysis.get('story') or {}).get('notice') or obs.notes or '')).strip()
+        quote_line = quotes[0] if quotes else notice_txt.splitlines()[0][:64]
+        ch = child_by_id.get(obs.child_id)
+        moments.append({
+            'id': obs.id,
+            'child_id': obs.child_id,
+            'child_name': ch.name if (ch and ch.consent) else '米芽宝贝',
+            'title': obs.title,
+            'activity': obs.activity or '区域探索',
+            'day': obs.observed_at.astimezone(ZoneInfo('Asia/Shanghai')).strftime('%m-%d'),
+            'quote': quote_line[:80],
+            'photo_url': photo_url,
+        })
+        if len(moments) >= 8:
+            break
+
+    # Channel 3: Daily Hangzhou / West Lake responsive-care challenge
+    cases = care_cases.CLASSIC_CASES
+    day_seed = sum(ord(ch) for ch in latest_day)
+    picked_case = cases[0] if cases else None
+    if cases and len(cases) > 1:
+        # Prioritize iconic curtain/meal/nap cases cleanly while rotating daily
+        featured = [cases[0], cases[3], cases[5], cases[6], cases[8], cases[1]]
+        picked_case = featured[day_seed % len(featured)]
+
+    return {
+        'day': latest_day,
+        'today_logged': radar['summary']['today_logged'],
+        'present_today': present_today,
+        'total_children': radar['summary']['total_children'],
+        'pending_observations': pending_obs,
+        'alert_count': radar['summary']['alert_children'],
+        'pending_care_reactions': radar['summary']['pending_reaction_count'],
+        'alerts': [
+            {
+                'child_id': a['child_id'],
+                'child_name': a['child_name'],
+                'priority': a['priority'],
+                'focus': a['suggested_focus'],
+                'detail': a['flags'][0]['detail'] if a['flags'] else '',
+            }
+            for a in radar['alerts'][:4]
+        ],
+        'moments': moments,
+        'challenge': {
+            'id': picked_case['id'],
+            'code': picked_case['code'],
+            'region_tag': picked_case['region_tag'],
+            'scene': picked_case['scene'],
+            'title': picked_case['title'],
+            'behavior_cue': picked_case['behavior_cue'],
+            'failed_practice': picked_case['failed_practice'],
+            'success_practice': picked_case['success_practice'],
+            'key_phrase': picked_case['key_phrase'],
+            'decode_note': picked_case['decode_note'],
+        } if picked_case else None,
     }
 
 
@@ -322,17 +450,74 @@ def _detach_orphan_felt_media(db: Session, media_id: str | None) -> str | None:
     return key
 
 
+class FeltThemeUpdate(BaseModel):
+    class_id: str = Field(min_length=1, max_length=64)
+    theme: str = Field(default='', max_length=160)
+    theme_intro: str | None = Field(default=None, max_length=2400)
+
+
 @router.get('/felt-board')
 def get_felt_board(class_id: str, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
     require_class(teacher, class_id)
     current_month = datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y-%m')
-    period_row = db.get(growth.GrowthPeriod, (class_id, current_month))
+    pv = growth.period_view(db, class_id, current_month)
     pins = active_felt_pins(db, class_id)
     return {
         'period': current_month,
-        'theme': period_row.theme if period_row else '',
+        'theme': pv['theme'],
+        'theme_intro': pv['theme_intro'],
         'pins': [felt_pin_view(pin) for pin in pins],
     }
+
+
+@router.put('/felt-board/theme')
+def update_felt_theme(body: FeltThemeUpdate, teacher=Depends(current_teacher), db: Session = Depends(get_db)):
+    """Edit the class-wide monthly theme directly from the 3D Felt Wall — 100% single-source synced with GrowthHandbook!"""
+    require_class(teacher, body.class_id)
+    require_editor(teacher)
+    current_month = datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y-%m')
+    start, end, _ = growth.dates(current_month)
+    daily.lock_class(db, body.class_id)
+    row = db.get(growth.GrowthPeriod, (body.class_id, current_month))
+    if not row:
+        row = growth.GrowthPeriod(
+            class_id=body.class_id,
+            period=current_month,
+            start=start.isoformat(),
+            end=end.isoformat(),
+            theme=body.theme.strip(),
+            version=1,
+        )
+        db.add(row)
+    else:
+        row.theme = body.theme.strip()
+        row.version += 1
+    if body.theme_intro is not None:
+        intro_key = (body.class_id, growth.CLASS_THEME_CHILD_ID, current_month, 'theme')
+        intro_row = db.get(growth.GrowthSection, intro_key)
+        intro_text = body.theme_intro.strip()
+        if not intro_row:
+            intro_row = growth.GrowthSection(
+                class_id=body.class_id,
+                child_id=growth.CLASS_THEME_CHILD_ID,
+                period=current_month,
+                section='theme',
+                version=1,
+                state='confirmed',
+                content=growth.Draft(title=row.theme or '本月主题', text=intro_text).model_dump(),
+                actor=teacher.id,
+                updated_at=now(),
+            )
+            db.add(intro_row)
+        else:
+            intro_row.version += 1
+            intro_row.state = 'confirmed'
+            intro_row.content = growth.Draft(title=row.theme or '本月主题', text=intro_text).model_dump()
+            intro_row.actor, intro_row.updated_at = teacher.id, now()
+    audit(db, teacher, 'felt_theme_synced', current_month, theme=row.theme)
+    db.commit()
+    pv = growth.period_view(db, body.class_id, current_month)
+    return {'period': current_month, 'theme': pv['theme'], 'theme_intro': pv['theme_intro']}
 
 
 @router.post('/felt-board/pins')
@@ -860,7 +1045,18 @@ def run_task(identifier,token):
                     hidden_kb=office_studio.hidden_knowledge_ids(db,row.class_id)
                     guidance=[g for g in teacher_guidance.context(topic,class_research=True) if g.get('id') not in hidden_kb]
                     methods={'research':[m for m in learning_methods.context('research',topic) if m.get('id') not in hidden_kb]}
-                    class_kb=office_studio.class_custom_knowledge(db,row.class_id,topic,stage='research',limit=4)
+                    from . import skills_center
+                    research_kb_hits=skills_center.hybrid_retrieve_knowledge(
+                        db,
+                        row.class_id,
+                        topic,
+                        mounted_groups=skills_center.mounted_kb_groups_for_role(db, row.class_id, 'research'),
+                        limit=5,
+                    )
+                    class_kb=(
+                        [{'id':h['id'],'title':h['title'],'body':h['excerpt'],'source':h['source'],'custom':h['custom']} for h in research_kb_hits]
+                        or office_studio.class_custom_knowledge(db,row.class_id,topic,stage='research',limit=4)
+                    )
                     inputs={'instruction':row.instruction,'start_day':start_day,'end_day':day,
                             'metrics':metrics,'records':selected,'teacher_guidance':guidance,'method_notes':methods}
                     if class_kb:
@@ -869,7 +1065,7 @@ def run_task(identifier,token):
                     if not original_media_allowed(row.class_id):
                         content=redact(content,db)
                     db.commit()
-                    with scope(row.class_id,row.id,'research','根据班级记录整理教学支持建议'):
+                    with scope(row.class_id,row.id,'research','根据班级记录整理教学支持建议', kb_hits=research_kb_hits):
                         output=ai.chat(settings().text_model,[
                             {'role':'system','content':office_studio.effective_role_prompt(db,row.class_id,'research')+'\n'+teacher_guidance.PROMPT+'\n'+learning_methods.PROMPT},
                             {'role':'user','content':content}],
@@ -913,10 +1109,10 @@ def class_evidence(db,class_id,start_day,end_day):
 
 
 def worker_loop(stop):
-    with ThreadPoolExecutor(max_workers=2,thread_name_prefix='office') as pool:
+    with ThreadPoolExecutor(max_workers=4,thread_name_prefix='office') as pool:
         active=[]
         while not stop.wait(.5):
             active=[f for f in active if not f.done()]
-            if len(active)<2:
+            if len(active)<4:
                 work=claim()
                 if work:active.append(pool.submit(run_task,*work))

@@ -66,6 +66,7 @@ def test_feature_requests_persist_and_require_editor(client,db):
 
 def test_codex_slot_caps_concurrency_across_callers(tmp_path,monkeypatch):
     monkeypatch.setattr(settings(),'codex_home',tmp_path)
+    monkeypatch.setenv('CODEX_MAX_PARALLEL', '3')
     lock=threading.Lock();active=0;maximum=0
     def job():
         nonlocal active,maximum
@@ -73,10 +74,10 @@ def test_codex_slot_caps_concurrency_across_callers(tmp_path,monkeypatch):
             with lock:active+=1;maximum=max(maximum,active)
             time.sleep(.04)
             with lock:active-=1
-    threads=[threading.Thread(target=job) for _ in range(5)]
+    threads=[threading.Thread(target=job) for _ in range(7)]
     for t in threads:t.start()
     for t in threads:t.join()
-    assert maximum==2
+    assert maximum==3
 
 
 def test_codex_protocol_consumes_only_final_and_usage(monkeypatch):
