@@ -1380,8 +1380,19 @@ def send_chat_message(
         pref_map = task_models.preferences(db, teacher.id, thread.class_id)
         chosen_codex_model = pref_map.get(pref_role) or story_pipeline.model_for(pref_role) or None
         chosen_effort = task_models.effort_for(pref_role, pref_map, 'medium')
+        chat_title_snippet = (thread.title if thread.title and thread.title != '新对话' else body.content).strip().replace('\n', ' ')[:26]
         try:
-            with scope(thread.class_id, thread.id, skill_id, f'多会话对话 · {skill_view["name"]}', kb_hits=kb_hits):
+            with scope(
+                thread.class_id,
+                thread.id,
+                skill_id,
+                f'多会话对话 · {skill_view["name"]}',
+                kb_hits=kb_hits,
+                thread_key=f'chat:{thread.id}',
+                thread_category='chat',
+                thread_title=f'【对话 · {skill_view["name"]}】{chat_title_snippet}',
+                resume_latest_only=True,
+            ):
                 set_kb_hits(kb_hits)
                 out = ai.chat(
                     settings().text_model,

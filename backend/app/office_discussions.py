@@ -779,12 +779,21 @@ def _invoke_json(
     if not is_live and allow_assisted_fallback:
         return None, 'assisted-evidence', {}
 
+    rt_topic = ''
+    if session_id:
+        sess_row = db.get(DiscussionSession, session_id)
+        if sess_row and sess_row.topic:
+            rt_topic = sess_row.topic.strip().replace('\n', ' ')[:24]
+    rt_title = f'【圆桌教研 · {rt_topic or phase[:20]}】'
     try:
         with agent_runtime.scope(
             class_id=class_id,
             business_id=session_id or class_id,
             role=role_id[:30],
             phase=phase[:100],
+            thread_key=f'roundtable:{session_id or class_id}',
+            thread_category='roundtable',
+            thread_title=rt_title,
         ):
             out = ai.chat(
                 settings().text_model,

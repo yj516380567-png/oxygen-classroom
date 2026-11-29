@@ -1065,7 +1065,17 @@ def run_task(identifier,token):
                     if not original_media_allowed(row.class_id):
                         content=redact(content,db)
                     db.commit()
-                    with scope(row.class_id,row.id,'research','根据班级记录整理教学支持建议', kb_hits=research_kb_hits):
+                    res_title = (row.instruction or topic or '班本教研').strip().replace('\n', ' ')[:24]
+                    with scope(
+                        row.class_id,
+                        row.id,
+                        'research',
+                        '根据班级记录整理教学支持建议',
+                        kb_hits=research_kb_hits,
+                        thread_key=f'research:{row.class_id}:{row.id}',
+                        thread_category='research',
+                        thread_title=f'【班本教研 · {res_title}】',
+                    ):
                         output=ai.chat(settings().text_model,[
                             {'role':'system','content':office_studio.effective_role_prompt(db,row.class_id,'research')+'\n'+teacher_guidance.PROMPT+'\n'+learning_methods.PROMPT},
                             {'role':'user','content':content}],

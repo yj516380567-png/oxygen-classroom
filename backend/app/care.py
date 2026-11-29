@@ -276,7 +276,23 @@ action给一到两步温和可做的回应；phrase给一句短话术；followup
                 {'role':'system','content':care_sys},
                 {'role':'user','content':[{'type':'text','text':text},*parts] if parts else text},
             ]
-            with scope(body.class_id,body.child_id or body.class_id,'care','整理回应性照护建议', kb_hits=care_kb_hits):
+            care_day = datetime.now().strftime('%Y-%m-%d')
+            care_child_tag = f'幼儿{body.child_id[:6]}' if body.child_id else '全班'
+            if body.child_id:
+                c_row = care_media.child_for(db, body.class_id, body.child_id)
+                if c_row and c_row.code:
+                    care_child_tag = f'幼儿{c_row.code}'
+                db.rollback()
+            with scope(
+                body.class_id,
+                body.child_id or body.class_id,
+                'care',
+                '整理回应性照护建议',
+                kb_hits=care_kb_hits,
+                thread_key=f'care:{body.class_id}:{body.child_id or "class"}:{care_day}:{body.scene}',
+                thread_category='care',
+                thread_title=f'【照护 · {care_child_tag} · {body.scene} · {care_day[5:]}】',
+            ):
                 generated = ai.chat(config.vision_model if parts else config.text_model,messages,
                     schema=Answer.model_json_schema(),purpose='vision' if parts else 'text',effort='medium',
                     codex_model=config.codex_media_model if parts else config.codex_guidance_model)
@@ -625,7 +641,17 @@ def generate_seminar_pack(
             {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},
         ]
         try:
-            with scope(body.class_id, body.child_id or body.class_id, 'research', '生成照护五步闭环教研研讨包'):
+            sem_day = datetime.now().strftime('%Y-%m-%d')
+            sem_child_tag = f'幼儿{child_obj.code}' if body.child_id and 'child_obj' in locals() and child_obj else '全班'
+            with scope(
+                body.class_id,
+                body.child_id or body.class_id,
+                'research',
+                '生成照护五步闭环教研研讨包',
+                thread_key=f'care-research:{body.class_id}:{body.child_id or "class"}:{sem_day}',
+                thread_category='research',
+                thread_title=f'【照护教研 · {sem_child_tag} · {sem_day[5:]}】',
+            ):
                 gen = ai.chat(
                     config.text_model,
                     messages,
@@ -764,7 +790,16 @@ def pickup_draft(
             {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},
         ]
         try:
-            with scope(body.class_id, child.id, 'daily', '整理个性化离园反馈草稿'):
+            pickup_day = checked_day or datetime.now().strftime('%Y-%m-%d')
+            with scope(
+                body.class_id,
+                child.id,
+                'daily',
+                '整理个性化离园反馈草稿',
+                thread_key=f'care-pickup:{body.class_id}:{child.id}:{pickup_day}',
+                thread_category='care',
+                thread_title=f'【离园沟通 · 幼儿{child.code} · {pickup_day[5:]}】',
+            ):
                 gen = ai.chat(
                     config.text_model,
                     messages,

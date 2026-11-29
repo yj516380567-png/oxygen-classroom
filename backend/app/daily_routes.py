@@ -633,7 +633,16 @@ def extract_draft(body,teacher,db,*,selected_model=None,business_id=None,effort=
     )
     try:
         from .agent_runtime import scope
-        with scope(body.class_id, business_id or body.class_id, "daily", "提取教师实录中的生活字段", kb_hits=daily_kb_hits):
+        with scope(
+            body.class_id,
+            business_id or body.class_id,
+            "daily",
+            "提取教师实录中的生活字段",
+            kb_hits=daily_kb_hits,
+            thread_key=f"daily:{body.class_id}:{body.day}",
+            thread_category="daily",
+            thread_title=f"【一日生活 · {body.day[5:]} 全班日志】",
+        ):
           result = chat(
             settings().text_model,
             [

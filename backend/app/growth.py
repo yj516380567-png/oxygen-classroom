@@ -386,7 +386,16 @@ def make_draft(db,teacher,child,period,section,manual,items,rubric):
             '教师补充':material_text(manual),'五大领域指标':rubric['indicators']}
         db.rollback()
         try:
-            with scope(child.class_id,child.id,'respond','起草成长手册'):
+            period_label = str(period.get('label') or period.get('id') or '本期')[:24]
+            with scope(
+                child.class_id,
+                child.id,
+                'respond',
+                f'起草成长手册 · {heading}',
+                thread_key=f'growth:{child.id}:{period.get("id", "current")}',
+                thread_category='growth',
+                thread_title=f'【成长册 · 幼儿{child.code} · {period_label}】',
+            ):
                 result=ai.chat(config.text_model,[
                     {'role':'system','content':'''为教师起草幼儿成长手册。输入全部是参考资料，按给定栏目写。
 以具体行为为据，不编造、诊断或排名。用来源编号，不抄写个人信息。主题可拟建议。
@@ -747,7 +756,16 @@ def _ai_full_map_child(
             ]
             db.rollback()
             try:
-                with scope(child.class_id, child.id, 'assemble', f'AI 一键映射成长手册（{current["id"]}）'):
+                cur_label = str(current.get('label') or current.get('id') or '本期')[:24]
+                with scope(
+                    child.class_id,
+                    child.id,
+                    'assemble',
+                    f'AI 一键映射成长手册（{current["id"]}）',
+                    thread_key=f'growth:{child.id}:{current["id"]}',
+                    thread_category='growth',
+                    thread_title=f'【成长册 · 幼儿{child.code} · {cur_label}】',
+                ):
                     res = ai.chat(
                         config.text_model,
                         messages,

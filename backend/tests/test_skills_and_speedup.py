@@ -226,3 +226,114 @@ def test_multi_session_agent_chat_and_codex_transcript_center(client):
     assert pin.status_code == 200 and pin.json()['pinned'] is True
     dl = client.delete(f'/api/office/chat/threads/{tid2}')
     assert dl.status_code == 200
+
+
+def test_codex_thread_dispatch_resume_rollover_and_ephemeral(client, monkeypatch):
+    from app import agent_runtime
+    from app.config import settings
+
+    rpc_calls = []
+    started_seq = [0]
+    fail_next_resume = [False]
+
+    class FakeRPC:
+        def __init__(self):
+            self.pending = []
+            self.messages = iter([
+                {'method': 'item/completed', 'params': {'item': {'type': 'agentMessage', 'text': '{"reply":"ok"}'}}},
+                {'method': 'turn/completed', 'params': {'turn': {'id': 'turn-1', 'status': 'completed'}}},
+            ])
+
+        def request(self, method, params):
+            rpc_calls.append((method, params))
+            if method == 'model/list':
+                return {'data': [{'model': 'gpt-6.2-sol', 'isDefault': True, 'supportedReasoningEfforts': [{'reasoningEffort': 'low'}]}]}
+            if method == 'thread/start':
+                started_seq[0] += 1
+                return {'thread': {'id': f'codex-thread-{started_seq[0]}'}}
+            if method == 'thread/resume':
+                if fail_next_resume[0]:
+                    fail_next_resume[0] = False
+                    raise codex_engine.CodexUnavailable('thread missing')
+                return {'thread': {'id': params['threadId']}}
+            return {}
+
+        def receive(self):
+            return next(self.messages)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(codex_engine, 'RPC', FakeRPC)
+    monkeypatch.setattr(settings(), 'codex_persist_threads', True)
+    monkeypatch.setattr(settings(), 'codex_model', '')
+    monkeypatch.setenv('CODEX_MAX_TURNS_PER_THREAD', '3')
+
+    # Turn 1: creates a persistent Codex thread
+    with agent_runtime.scope(
+        'demo-class', 'chat-1', 'curator', '多会话对话 · 教研与档案管家',
+        thread_key='chat:chat-1', thread_category='chat', thread_title='【对话 · 教研与档案管家】环创讨论',
+        resume_latest_only=True,
+    ):
+        r1 = codex_engine.chat([{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '第一轮问题'}], effort='low')
+    assert r1['_provider']['thread_id'] == 'codex-thread-1'
+    assert r1['_provider']['thread_resumed'] is False
+    assert any(m == 'thread/start' and p['ephemeral'] is False for m, p in rpc_calls)
+
+    # Turn 2 on SAME thread_key: resumes same thread and sends ONLY latest user turn!
+    rpc_calls.clear()
+    with agent_runtime.scope(
+        'demo-class', 'chat-1', 'curator', '多会话对话 · 教研与档案管家',
+        thread_key='chat:chat-1', thread_category='chat', thread_title='【对话 · 教研与档案管家】环创讨论',
+        resume_latest_only=True,
+    ):
+        r2 = codex_engine.chat([
+            {'role': 'system', 'content': 'sys'},
+            {'role': 'user', 'content': '第一轮问题'},
+            {'role': 'assistant', 'content': '第一轮回复'},
+            {'role': 'user', 'content': '第二轮追问'},
+        ], effort='low')
+    assert r2['_provider']['thread_id'] == 'codex-thread-1'
+    assert r2['_provider']['thread_resumed'] is True
+    assert any(m == 'thread/resume' and p['threadId'] == 'codex-thread-1' for m, p in rpc_calls)
+    turn_req = next(p for m, p in rpc_calls if m == 'turn/start')
+    assert len(turn_req['input']) == 1 and turn_req['input'][0]['text'] == '第二轮追问'
+
+    # Turn 3: still resumes (hits max_turns=3)
+    with agent_runtime.scope(
+        'demo-class', 'chat-1', 'curator', '多会话对话 · 教研与档案管家',
+        thread_key='chat:chat-1', thread_category='chat', thread_title='【对话 · 教研与档案管家】环创讨论',
+        resume_latest_only=True,
+    ):
+        r3 = codex_engine.chat([{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '第三轮'}], effort='low')
+    assert r3['_provider']['thread_id'] == 'codex-thread-1' and r3['_provider']['thread_resumed'] is True
+
+    # Turn 4: exceeds max_turns=3 -> cleanly rolls over to continuation thread (续2)
+    rpc_calls.clear()
+    with agent_runtime.scope(
+        'demo-class', 'chat-1', 'curator', '多会话对话 · 教研与档案管家',
+        thread_key='chat:chat-1', thread_category='chat', thread_title='【对话 · 教研与档案管家】环创讨论',
+        resume_latest_only=True,
+    ):
+        r4 = codex_engine.chat([{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '第四轮'}], effort='low')
+    assert r4['_provider']['thread_id'] == 'codex-thread-2' and r4['_provider']['thread_resumed'] is False
+    t4_input = next(p for m, p in rpc_calls if m == 'turn/start')['input'][0]['text']
+    assert '（续2）' in t4_input
+
+    # Deleted thread on desktop -> graceful fallback to thread/start
+    rpc_calls.clear()
+    fail_next_resume[0] = True
+    with agent_runtime.scope(
+        'demo-class', 'chat-1', 'curator', '多会话对话 · 教研与档案管家',
+        thread_key='chat:chat-1', thread_category='chat', thread_title='【对话 · 教研与档案管家】环创讨论',
+        resume_latest_only=True,
+    ):
+        r5 = codex_engine.chat([{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '恢复测试'}], effort='low')
+    assert r5['_provider']['thread_id'] == 'codex-thread-3' and r5['_provider']['thread_resumed'] is False
+
+    # Parallel video shard (ephemeral_override=True): stays ephemeral and does NOT create binding
+    rpc_calls.clear()
+    with agent_runtime.scope('demo-class', 'vid-1', 'media', '整段视频音画关联 · 0-24s', ephemeral_override=True):
+        codex_engine.chat([{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '分片'}], effort='low')
+    start_req = next(p for m, p in rpc_calls if m == 'thread/start')
+    assert start_req['ephemeral'] is True

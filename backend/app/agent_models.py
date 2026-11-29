@@ -120,6 +120,21 @@ class TeacherModelPreference(Base):
     selection: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class CodexThreadBinding(Base):
+    """Maps an Oxygen Classroom business session to a persistent Codex desktop thread."""
+    __tablename__ = 'codex_thread_bindings'
+    scope_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    class_id: Mapped[str] = mapped_column(String(64), default='', index=True)
+    category: Mapped[str] = mapped_column(String(32), default='chat', index=True)
+    title: Mapped[str] = mapped_column(String(180), default='')
+    codex_thread_id: Mapped[str] = mapped_column(String(96), default='')
+    turn_count: Mapped[int] = mapped_column(Integer, default=0)
+    rollover_seq: Mapped[int] = mapped_column(Integer, default=1)
+    model: Mapped[str] = mapped_column(String(100), default='')
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class FeltBoardMedia(Base):
     __tablename__ = 'office_felt_media'
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=uid)

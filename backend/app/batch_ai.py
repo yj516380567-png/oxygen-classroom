@@ -9,6 +9,7 @@ from . import ai, learning_methods, research, skills_center, task_models, teache
 from .compass_rules import RULES, RULE_VERSION
 from .config import original_media_allowed, settings
 from .media import Storage
+from .models import Child, now
 from .security import redact
 from .agent_prompts import OUTPUT_SCHEMAS
 from .story_pipeline import (VERSION as PROMPT_VERSION, execution_prompt, joint_prompt,
@@ -163,8 +164,27 @@ def extract_shared_events(db, batch, media_list, children, note_cache, commit, s
         media_sys = execution_prompt('media')
         if media_override:
             media_sys += '\n\n【本班「观察记录员」自定义补充要求（须严格遵守上述证据与 JSON 格式规范）】：\n' + media_override
+        obs_dt = batch.observed_at
+        batch_day = obs_dt.strftime('%Y-%m-%d') if hasattr(obs_dt, 'strftime') else (str(obs_dt)[:10] if obs_dt else now().strftime('%Y-%m-%d'))
+        single_child_id = batch.child_ids[0] if len(batch.child_ids or []) == 1 else ''
+        single_child = next((c for c in children if c.id == single_child_id), None) if single_child_id else None
+        media_thread_key = f'obs:{batch.id}:{single_child_id}' if single_child_id else f'obs:{batch.id}:shared'
+        media_thread_title = (
+            f'【观察 · 幼儿{single_child.code} · {batch_day[5:]}】'
+            if single_child
+            else f'【观察素材 · {batch_day[5:]} · {len(batch.child_ids or [])}人】'
+        )
         commit()  # Release the read transaction before telemetry and model I/O.
-        with scope(batch.class_id, batch.id, 'media', '提取共享素材的事实与证据', kb_hits=media_kb_hits):
+        with scope(
+            batch.class_id,
+            batch.id,
+            'media',
+            '提取共享素材的事实与证据',
+            kb_hits=media_kb_hits,
+            thread_key=media_thread_key,
+            thread_category='observation',
+            thread_title=media_thread_title,
+        ):
             result = ai.chat(settings().vision_model if images else settings().text_model,
                              [{'role': 'system', 'content': media_sys},
                               {'role': 'user', 'content': content if images else content[0]['text']}],
@@ -460,7 +480,21 @@ def generate_item(db, batch, item, save_checkpoint, selection=None):
         payload = {**payload, 'method_notes': {name: methods[name] for name in method_roles}}
         if video_evidence:
             prompt += '\n\n' + VIDEO_WRITING[role]
-        with scope(batch.class_id, batch.id, role, labels[role], kb_hits=hybrid_hits):
+        child_row = db.get(Child, item.child_id)
+        child_tag = f'幼儿{child_row.code}' if child_row and child_row.code else item.child_id[:8]
+        obs_dt = batch.observed_at
+        obs_day = obs_dt.strftime('%Y-%m-%d') if hasattr(obs_dt, 'strftime') else (str(obs_dt)[:10] if obs_dt else now().strftime('%Y-%m-%d'))
+        save_checkpoint(steps)  # Release read snapshot before telemetry and model I/O.
+        with scope(
+            batch.class_id,
+            batch.id,
+            role,
+            labels[role],
+            kb_hits=hybrid_hits,
+            thread_key=f'obs:{batch.id}:{item.child_id}',
+            thread_category='observation',
+            thread_title=f'【观察 · {child_tag} · {obs_day[5:]}】',
+        ):
             value = ai.chat(settings().text_model,
                             [{'role': 'system', 'content': prompt},
                              {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}],

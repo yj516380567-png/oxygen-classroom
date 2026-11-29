@@ -196,7 +196,14 @@ def analyze_window(db, batch, media, video, timestamps, start, end, selection, s
     )
     if save is not None:
         save()
-    with scope(batch.class_id, batch.id, 'media', f'整段视频音画关联 · {start:.0f}-{end:.0f}s', kb_hits=kb_hits):
+    with scope(
+        batch.class_id,
+        batch.id,
+        'media',
+        f'整段视频音画关联 · {start:.0f}-{end:.0f}s',
+        kb_hits=kb_hits,
+        ephemeral_override=True,
+    ):
         output = ai.chat(settings().vision_model,
             [{'role':'system','content':prompt},{'role':'user','content':message}],
             purpose='vision',schema=SCHEMA,effort=task_models.effort_for('media',selection,'medium'),
