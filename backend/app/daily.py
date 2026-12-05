@@ -61,6 +61,14 @@ def defaults():
     return result
 
 
+def merge_observed_fields(fields, changes):
+    deep_merge(fields, changes)
+    for category in ('health', 'emotion'):
+        if category in changes and '其他' not in fields[category]:
+            fields[f'{category}_other'] = ''
+    return fields
+
+
 def validate_record(fields, measurements):
     if set(measurements) != set(MEASUREMENTS):
         raise HTTPException(422, "请核对晨检、午检及大便次数的记录来源")

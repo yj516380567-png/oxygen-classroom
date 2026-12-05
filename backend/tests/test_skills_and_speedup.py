@@ -337,3 +337,31 @@ def test_codex_thread_dispatch_resume_rollover_and_ephemeral(client, monkeypatch
         codex_engine.chat([{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '分片'}], effort='low')
     start_req = next(p for m, p in rpc_calls if m == 'thread/start')
     assert start_req['ephemeral'] is True
+
+
+def test_bound_skill_markdown_hot_reload_and_ethics_guard(client, db, tmp_path, monkeypatch):
+    from app import research, skills_center
+
+    res = client.get('/api/office/skills', params={'class_id': 'demo-class'})
+    assert res.status_code == 200
+    skills = {s['id']: s for s in res.json()['skills']}
+    assert skills['observer']['skill_file'] == 'prompts/skills/observation-observer/SKILL.md'
+    assert skills['interpreter']['skill_file'] == 'prompts/skills/growth-interpreter/SKILL.md'
+    assert '哇时刻' in skills['observer']['prompt_text']
+    assert '工作理论' in skills['interpreter']['prompt_text']
+
+    # Editing SKILL.md on disk hot-reloads immediately before next run, and Layer 1 ethics remain enforced.
+    skill_dir = tmp_path / 'observation-observer'
+    skill_dir.mkdir(parents=True)
+    skill_md = skill_dir / 'SKILL.md'
+    skill_md.write_text('---\nname: observation-observer\n---\n# 现场测试版\n优先记录自然角光影观察过程。\n', encoding='utf-8')
+    monkeypatch.setattr(skills_center, 'SKILLS_DIR', tmp_path)
+
+    reloaded = client.get('/api/office/skills', params={'class_id': 'demo-class'}).json()['skills']
+    obs = next(s for s in reloaded if s['id'] == 'observer')
+    assert '优先记录自然角光影观察过程。' in obs['prompt_text']
+    assert 'name: observation-observer' not in obs['prompt_text']
+
+    effective = skills_center.effective_skill_override_for_role(db, 'demo-class', 'notice')
+    assert '优先记录自然角光影观察过程。' in effective
+    assert all(rule in effective for rule in research.ETHICS)

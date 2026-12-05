@@ -164,6 +164,7 @@ export type Observation = {
   };
   reviewed_at: string | null;
   table_sync?: string;
+  table_sync_detail?: import("./SyncStatus").SyncDetail;
   review_seconds: number;
   revision_count: number;
   source: string;

@@ -272,7 +272,7 @@ def run_item(identifier,token,item_id,note_events,selection=None):
                 obs=Observation(request_key=f'batch:{batch.id}:{child.id}',class_id=batch.class_id,
                     child_id=child.id,teacher_id=batch.teacher_id,title=result['record']['title'],
                     observed_at=batch.observed_at,notes=batch.notes if len(children)==1 else '',
-                    privacy_confirmed=True,source='智能罗盘 · 批量观察')
+                    privacy_confirmed=True,source='氧气教室 · 批量观察')
                 db.add(obs); db.flush(); item.observation_id=obs.id
             else: obs.version+=1
             obs.title=result['record']['title']; obs.activity=result['record']['activity']

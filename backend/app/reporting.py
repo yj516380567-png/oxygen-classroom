@@ -47,7 +47,7 @@ def export_pdf(material, child_code, photo=None):
         "label": "作品里的小小想法",
     }[material.kind]
     story = [
-        Paragraph("智能罗盘  /  " + heading, small),
+        Paragraph("氧气教室  /  " + heading, small),
         Spacer(1, 10 * mm),
         Paragraph(escape(material.title), title),
         Paragraph(f"幼儿编号 {escape(child_code)}", small),
@@ -112,7 +112,7 @@ def export_png(material, child_code, photo=None):
         "bubble": "孩子的声音",
         "label": "作品里的小小想法",
     }[material.kind]
-    draw.text((105, 105), "智能罗盘  /  " + heading, font=small_font, fill="#748278")
+    draw.text((105, 105), "氧气教室  /  " + heading, font=small_font, fill="#748278")
     y = 200
     for line in lines_for(draw, material.title, title_font, 1020):
         draw.text((105, y), line, font=title_font, fill="#244d40")

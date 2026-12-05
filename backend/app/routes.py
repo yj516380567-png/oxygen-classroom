@@ -189,8 +189,19 @@ def asset_data(asset):
     }
 
 
-def observation_data(db, row, detail=False):
+_UNSET = object()
+
+
+def observation_data(db, row, detail=False, *, teacher=None, sync_entry=_UNSET, sync_setup=None):
+    from .table_sync import SyncEntry, observation_state, observation_sync_detail, setup_state
+
     child = db.get(Child, row.child_id)
+    resolved_setup = sync_setup or setup_state(row.class_id)
+    resolved_entry = (
+        db.get(SyncEntry, ('observation', row.id))
+        if (sync_entry is _UNSET and row.stage == 'confirmed')
+        else (None if sync_entry is _UNSET else sync_entry)
+    )
     data = {
         "id": row.id,
         "class_id": row.class_id,
@@ -218,10 +229,12 @@ def observation_data(db, row, detail=False):
             for asset in observation_assets(db, row)
         ],
     }
+    if row.stage == 'confirmed':
+        data['table_sync'] = observation_state(db, row, entry=resolved_entry, setup=resolved_setup)
+    data['table_sync_detail'] = observation_sync_detail(
+        db, row, teacher, entry=resolved_entry, setup=resolved_setup, child=child
+    )
     if detail:
-        if row.stage == 'confirmed':
-            from .table_sync import observation_state
-            data['table_sync'] = observation_state(db, row)
         data["safe_notes"] = redact(row.notes, db)
         data["jobs"] = [
             {
@@ -435,14 +448,23 @@ def observations(
     teacher=Depends(current_teacher),
     db: Session = Depends(get_db),
 ):
+    from .table_sync import SyncEntry, setup_state
+
     require_class(teacher, class_id)
     query = db.query(Observation).filter(
         Observation.class_id == class_id, Observation.deleted_at.is_(None)
     )
     if child_id:
         query = query.filter(Observation.child_id == child_id)
+    sync_setup = setup_state(class_id)
+    sync_map = {
+        entry.identifier: entry
+        for entry in db.query(SyncEntry).filter_by(class_id=class_id, kind='observation').all()
+    }
     return [
-        observation_data(db, row)
+        observation_data(
+            db, row, teacher=teacher, sync_entry=sync_map.get(row.id), sync_setup=sync_setup
+        )
         for row in query.order_by(Observation.observed_at.desc(), Observation.created_at.desc()).all()
     ]
 
@@ -513,7 +535,7 @@ def create_observation(
 def observation(
     observation_id: str, teacher=Depends(current_teacher), db: Session = Depends(get_db)
 ):
-    return observation_data(db, get_observation(db, teacher, observation_id), True)
+    return observation_data(db, get_observation(db, teacher, observation_id), True, teacher=teacher)
 
 
 @router.patch("/observations/{observation_id}")
@@ -926,7 +948,7 @@ def review(
     from .table_sync import enqueue as enqueue_sync
     enqueue_sync(db,'observation',row)
     db.commit()
-    return observation_data(db, row, True)
+    return observation_data(db, row, True, teacher=teacher)
 
 
 @router.get("/knowledge")
@@ -1396,6 +1418,9 @@ def withdraw(
     care_prefixes = withdraw_child_care(db, child)
     from .growth import withdraw_media
     growth_files = withdraw_media(db,child)
+    from .growth_illustrations import GrowthPortrait, child_prefix
+    db.query(GrowthPortrait).filter_by(child_id=child.id, class_id=child.class_id).delete()
+    growth_files.append(child_prefix(child.id))
     db.commit()
     for prefix in growth_files:
         Storage().delete_prefix(prefix)

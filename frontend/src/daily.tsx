@@ -99,6 +99,10 @@ type Batch = {
 };
 type Extraction = {
   extraction_id: string;
+  day: string;
+  original: string;
+  versions?: Record<string, number>;
+  summary?: { present: number; absent: number };
   model_selection?: ModelSelection;
   model_snapshot?: ModelSelection;
   model_used?: string;
@@ -109,6 +113,9 @@ type Extraction = {
     evidence: string;
     fields: Partial<Fields>;
     attendance: string | null;
+    attendance_source?: "teacher" | "default" | "saved";
+    preview_fields?: Fields;
+    prefills?: Partial<Record<Measurement, string | number>>;
     notes: string;
   }[];
   questions: string[];
@@ -341,18 +348,28 @@ export function DailyWorkbench({
       notice("请允许使用麦克风，也可以上传录音文件", true);
     }
   }
+  async function openLogBatch(logDay: string, childIds: string[] | null, resend = false, reason = "") {
+    setBatch(await post<Batch>("/daily/batches", {
+      class_id: classId,
+      day: logDay,
+      request_key: crypto.randomUUID(),
+      resend,
+      reason,
+      child_ids: childIds,
+    }));
+    await load();
+  }
   async function generate(resend = false, reason = "") {
-    await task("正在生成原版日志", async () => {
-      const result = await post<Batch>("/daily/batches", {
-        class_id: classId,
-        day,
-        request_key: crypto.randomUUID(),
-        resend,
-        reason,
-        child_ids: selectedIds,
-      });
-      setBatch(result);
-      await load();
+    await task("正在生成原版日志", () => openLogBatch(day, selectedIds, resend, reason));
+  }
+  async function applyLogDraft(previewWord = false) {
+    if (!extraction) return;
+    await task("保存已核对草稿", async () => {
+      const versions = extraction.versions ?? Object.fromEntries(records.map((row) => [row.child_id, row.version]));
+      setRecords(await post<RecordRow[]>(`/daily/extractions/${extraction.extraction_id}/apply`, { versions }));
+      setExtraction(null);
+      notice("已采纳生活观察日志草稿");
+      if (previewWord) await openLogBatch(extraction.day, null);
     });
   }
   const present = records.filter((row) => row.attendance === "present").length;
@@ -419,7 +436,7 @@ export function DailyWorkbench({
               <div>
                 <span className="eyebrow">班级一日生活</span>
                 <h2>把今天发生的事，先记下来</h2>
-                <p>说出具体孩子和实际情况，整理后逐项核对。</p>
+                <p>可以先说全班情况，再补充缺勤和个别孩子的变化。</p>
               </div>
               <label>
                 记录日期
@@ -434,7 +451,7 @@ export function DailyWorkbench({
             </div>
             <textarea
               aria-label="今日班况描述"
-              placeholder="例如，某某今天午检36.7℃，午餐吃了半份，午睡一个小时。请填写实际观察。"
+              placeholder="例如，某某今天请假，其他小朋友都正常。某某午餐吃了半份，午睡一个小时。"
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
@@ -525,25 +542,23 @@ export function DailyWorkbench({
               <button
                 className="button primary"
                 disabled={!!busy || !text.trim() || recording}
-                onClick={() =>
-                  task("AI正在整理", async () =>
-                    setExtraction(
-                      await post<Extraction>("/daily/extract", {
-                        class_id: classId,
-                        day,
-                        text,
-                        model_selection: modelSelection,
-                      }),
-                    ),
-                  )
-                }
+                onClick={() => task("AI正在整理", async () => {
+                  const result = await post<Omit<Extraction, "original">>("/daily/extract", {
+                    class_id: classId,
+                    day,
+                    text,
+                    class_log: true,
+                    model_selection: modelSelection,
+                  });
+                  setExtraction({ ...result, original: text });
+                })}
               >
                 {busy === "AI正在整理" ? (
                   <Loader2 size={16} className="spin" />
                 ) : (
                   <Sparkles size={16} />
                 )}
-                核对原话后整理草稿
+                整理全班日志草稿
               </button>
             </div>
             <TaskModelFields classId={classId} capability="daily" selection={modelSelection}
@@ -898,29 +913,37 @@ export function DailyWorkbench({
       )}
       {extraction && (
         <Dialog
-          title="核对AI整理草稿"
-          subtitle="对照教师原话，确认本次提取的对象和项目。"
+          title="核对生活观察日志"
+          subtitle="确认到园、缺勤和个别覆盖项后，可逐人预览原版 Word。"
           onClose={() => setExtraction(null)}
         >
           <div className="dialog-body extraction-preview">
-            <blockquote>{text}</blockquote>
+            <blockquote>{extraction.original}</blockquote>
             <TaskModelReceipt selection={extraction.model_selection} snapshot={extraction.model_snapshot}
               actual={{daily: actualModel({model: extraction.model_used, reasoning_effort: extraction.effort_used})}}/>
+            {extraction.summary && <p><strong>{extraction.summary.present} 名拟到园 · {extraction.summary.absent} 名缺勤</strong></p>}
+            {extraction.updates.some((item) => Object.keys(item.prefills ?? {}).length > 0) &&
+              <p className="muted">随机预填仅供草稿核对。正式日志的体温和大便次数请填写实际记录，或明确标记未测、未观察。</p>}
+            {extraction.questions.map((question) => <p className="pending-text" key={question}>{question}</p>)}
+            {!extraction.updates.length && !extraction.questions.length && <p>还没有可整理的内容，请补充本班情况。</p>}
             {extraction.updates.map((item) => (
               <div className="extraction-card" key={item.child_id}>
                 <h3>{item.name}</h3>
-                <p>依据原话“{item.evidence}”</p>
+                {item.evidence && <p>依据原话“{item.evidence}”</p>}
                 {item.attendance && (
-                  <p>出勤 {item.attendance === "absent" ? "缺勤" : "到园"}</p>
+                  <p>出勤 {item.attendance === "absent" ? "缺勤 · 跳过 Word 生成" : "到园"}
+                    {item.attendance_source === "default" && " · 未报告缺勤，待核对"}</p>
                 )}
                 <FieldSummary fields={item.fields} />
                 {item.notes && <p>生活片段 {item.notes}</p>}
+                {item.attendance === "present" && item.preview_fields && <details>
+                  <summary>查看整份日志</summary>
+                  <FieldSummary fields={item.preview_fields} />
+                </details>}
+                {measurements.map(([field, label]) => item.prefills?.[field] !== undefined && <p className="pending-text" key={field}>
+                  {label} {item.prefills[field]}{field === "stool_count" ? "次" : "℃"} · 随机预填，待核对
+                </p>)}
               </div>
-            ))}
-            {extraction.questions.map((question, index) => (
-              <p className="pending-text" key={index}>
-                {question}
-              </p>
             ))}
           </div>
           <footer className="dialog-footer">
@@ -930,31 +953,20 @@ export function DailyWorkbench({
               disabled={!!busy}
               onClick={() => setExtraction(null)}
             >
-              取消
+              {extraction.questions.length ? "返回补充原话" : "取消"}
             </button>
             <button
               className="button primary"
-              disabled={!!busy || !extraction.updates.length}
-              onClick={() =>
-                task("保存已核对草稿", async () => {
-                  setRecords(
-                    await post<RecordRow[]>(
-                      `/daily/extractions/${extraction.extraction_id}/apply`,
-                      {
-                        versions: Object.fromEntries(
-                          records.map((row) => [row.child_id, row.version]),
-                        ),
-                      },
-                    ),
-                  );
-                  setExtraction(null);
-                  notice("已采纳并保存，其他记录可继续逐人补充");
-                })
-              }
+              disabled={!!busy || !extraction.updates.length || !!extraction.questions.length}
+              onClick={() => void applyLogDraft()}
             >
               <CheckCircle2 size={16} />
-              采纳已核对的草稿
+              采纳草稿
             </button>
+            {!!extraction.summary?.present && <button className="button primary"
+              disabled={!!busy || !!extraction.questions.length} onClick={() => void applyLogDraft(true)}>
+              <FileText size={16} /> 采纳并预览 Word
+            </button>}
           </footer>
         </Dialog>
       )}

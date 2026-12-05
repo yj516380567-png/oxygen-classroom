@@ -82,7 +82,7 @@ h1, h2, h3, h4 {
 }
 
 /* ==========================================================================
-   1. Unified Option-A Brand Lockup (氧气教室 · OPC)
+   1. 氧气教室品牌标识
    ========================================================================== */
 .o2-lockup {
   display: inline-flex;
@@ -96,62 +96,10 @@ h1, h2, h3, h4 {
   gap: 16px;
 }
 
-.o2-lockup-type {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  line-height: 1;
-}
-
-.o2-lockup-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .o2-wordmark {
   display: block;
   flex-shrink: 0;
   color: #1b3529;
-}
-
-.o2-opc-pill {
-  font-style: normal;
-  font-family: "SF Pro Rounded", "Arial Rounded MT Bold", ui-rounded, var(--studio-sans);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  line-height: 1;
-  padding: 2.5px 7px;
-  border-radius: 999px;
-  border: 1.25px solid #1e5641;
-  background: transparent;
-  color: #1e5641;
-  transform: translateY(-1px);
-  flex-shrink: 0;
-}
-
-.o2-lockup-hero .o2-opc-pill {
-  font-size: 12.5px;
-  padding: 4px 10px;
-  border-width: 1.5px;
-}
-
-.o2-lockup-sub {
-  margin-top: 4px;
-  font-family: "SF Pro Rounded", ui-rounded, var(--studio-sans);
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.2em;
-  color: #3f5d4f;
-  white-space: nowrap;
-}
-
-.o2-lockup-hero .o2-lockup-sub {
-  margin-top: 6px;
-  font-size: 11px;
-  letter-spacing: 0.24em;
 }
 
 .o2-lockup-sep {
@@ -171,15 +119,6 @@ h1, h2, h3, h4 {
 :root[data-theme="dark"] .o2-lockup,
 :root[data-theme="dark"] .o2-wordmark {
   color: #eef5f0;
-}
-
-:root[data-theme="dark"] .o2-opc-pill {
-  border-color: #88cbb9;
-  color: #88cbb9;
-}
-
-:root[data-theme="dark"] .o2-lockup-sub {
-  color: #9bb7aa;
 }
 
 :root[data-theme="dark"] .o2-brand-mark .o2-ring-outer {

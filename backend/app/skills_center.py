@@ -10,6 +10,7 @@ import random
 import re
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -147,6 +148,31 @@ ROLE_TO_SKILL_ID: dict[str, str] = {
 }
 ROLE_TO_SKILL_ID['guidance'] = 'interpreter'
 ROLE_TO_SKILL_ID['assemble'] = 'curator'
+
+SKILLS_DIR = Path(__file__).resolve().parents[2] / 'prompts' / 'skills'
+_FRONTMATTER_RE = re.compile(r'^\s*---\r?\n.*?\r?\n---\r?\n*', re.DOTALL)
+
+
+def skill_file_path(spec: dict[str, Any]) -> Path:
+    return SKILLS_DIR / spec['slug'] / 'SKILL.md'
+
+
+def skill_file_relpath(spec: dict[str, Any]) -> str:
+    return f"prompts/skills/{spec['slug']}/SKILL.md"
+
+
+def load_skill_markdown(spec: dict[str, Any]) -> str:
+    """Hot-load a Skill's bound SKILL.md directly from disk before each run (fallback to built-in default)."""
+    path = skill_file_path(spec)
+    try:
+        if path.is_file():
+            raw = path.read_text(encoding='utf-8')
+            body = _FRONTMATTER_RE.sub('', raw, count=1).strip()
+            if body:
+                return body
+    except OSError:
+        pass
+    return spec['prompt_text'].strip()
 
 # Built-in domain knowledge packs that complement existing Knowledge/guidance/methods/cases
 BUILTIN_SKILL_KB_DOCS: list[dict[str, Any]] = [
@@ -430,9 +456,12 @@ def hybrid_retrieve_knowledge(
     limit: int = 6,
 ) -> list[dict[str, Any]]:
     """BM25 + Chinese 2/3-gram + ECE Domain Synonyms + Explicit Mounted-Group Boost (2.5x)."""
+    from . import care_knowledge
+
+    passages = care_knowledge.search(class_id, query, groups=set(mounted_groups or []), limit=limit)
     docs = _collect_all_kb_documents(db, class_id)
     if not docs:
-        return []
+        return passages
     mounted_set = {g.strip() for g in (mounted_groups or []) if g and g.strip()}
     q_tokens, syn_terms = _expand_query_terms(query or '')
     q_unique = list(dict.fromkeys([*q_tokens, *syn_terms]))
@@ -528,7 +557,7 @@ def hybrid_retrieve_knowledge(
         out.append(hit)
         if len(out) >= limit:
             break
-    return out
+    return [*passages, *out][:limit]
 
 
 # =============================================================================
@@ -540,13 +569,15 @@ def _get_or_build_skill_view(db: Session, class_id: str, spec: dict[str, Any], k
     row = db.query(SkillConfig).filter_by(class_id=class_id, skill_id=spec['id']).first()
     group_counts = {g['id']: g['count'] for g in kb_groups}
     mounted = list(row.mounted_kb_groups) if (row and isinstance(row.mounted_kb_groups, list)) else list(spec['default_kb_groups'])
+    default_md = load_skill_markdown(spec)
     prompt_text = (row.prompt_text or '').strip() if row else ''
-    is_customized = bool(prompt_text and prompt_text != spec['prompt_text'].strip())
-    effective_prompt = prompt_text if prompt_text else spec['prompt_text']
+    is_customized = bool(prompt_text and prompt_text != default_md)
+    effective_prompt = prompt_text if prompt_text else default_md
     mounted_entry_count = sum(group_counts.get(g, 0) for g in mounted)
     return {
         'id': spec['id'],
         'slug': spec['slug'],
+        'skill_file': skill_file_relpath(spec),
         'name': (row.name if row and row.name else spec['name']),
         'title': (row.title if row and row.title else spec['title']),
         'badge': spec['badge'],
@@ -555,7 +586,7 @@ def _get_or_build_skill_view(db: Session, class_id: str, spec: dict[str, Any], k
         'mapped_roles': spec['mapped_roles'],
         'workflow': spec['workflow'],
         'prompt_text': effective_prompt,
-        'default_prompt_text': spec['prompt_text'],
+        'default_prompt_text': default_md,
         'is_customized': is_customized,
         'mounted_kb_groups': mounted,
         'default_kb_groups': spec['default_kb_groups'],
@@ -586,15 +617,22 @@ def with_professional_ethics(prompt: str) -> str:
 
 
 def effective_skill_override_for_role(db: Session, class_id: str, role_id: str) -> str:
-    """Return teacher's customized Skill prompt if edited (or legacy CustomAgent override)."""
+    """Resolve effective Skill markdown (Layer 3 class override > Layer 2 hot-reloaded SKILL.md),
+    always guarded by immutable Layer 1 professional ethics."""
     skill_id = ROLE_TO_SKILL_ID.get(role_id)
     if skill_id:
-        row = db.query(SkillConfig).filter_by(class_id=class_id, skill_id=skill_id).first()
         spec = SKILL_BY_ID.get(skill_id)
+        default_md = load_skill_markdown(spec) if spec else ''
+        row = db.query(SkillConfig).filter_by(class_id=class_id, skill_id=skill_id).first()
         if row and (row.prompt_text or '').strip():
             txt = row.prompt_text.strip()
-            if not spec or txt != spec['prompt_text'].strip():
+            if txt != default_md:
                 return with_professional_ethics(txt)
+        legacy = office_studio.custom_role_prompt_override(db, class_id, role_id)
+        if legacy:
+            return with_professional_ethics(legacy)
+        if default_md:
+            return with_professional_ethics(default_md)
     override = office_studio.custom_role_prompt_override(db, class_id, role_id)
     return with_professional_ethics(override) if override else ''
 
@@ -679,6 +717,7 @@ def update_skill(
     from .skill_evolution import effective_prompt, prompt_lock, record_prompt_revision
     with prompt_lock(body.class_id):
         row, before = effective_prompt(db, body.class_id, spec)
+        default_md = load_skill_markdown(spec)
         if not row:
             row = SkillConfig(
                 id=uid(),
@@ -686,7 +725,7 @@ def update_skill(
                 skill_id=skill_id,
                 name=spec['name'],
                 title=spec['title'],
-                prompt_text=spec['prompt_text'],
+                prompt_text=default_md,
                 mounted_kb_groups=list(spec['default_kb_groups']),
                 enabled=True,
             )
@@ -697,8 +736,8 @@ def update_skill(
             row.title = body.title.strip()
         if body.prompt_text is not None:
             clean_prompt = body.prompt_text.strip()
-            row.prompt_text = clean_prompt or spec['prompt_text']
-            override_val = '' if row.prompt_text == spec['prompt_text'].strip() else row.prompt_text
+            row.prompt_text = clean_prompt or default_md
+            override_val = '' if row.prompt_text == default_md else row.prompt_text
             record_prompt_revision(db, teacher, body.class_id, skill_id, before, row.prompt_text, source='manual_edit')
             _sync_skill_to_legacy_agents(db, body.class_id, teacher.id, spec, override_val)
         if body.mounted_kb_groups is not None:
@@ -726,15 +765,16 @@ def reset_skill(
         raise HTTPException(404, '找不到对应的 Skill 岗位')
     from .skill_evolution import effective_prompt, prompt_lock, record_prompt_revision
     with prompt_lock(class_id):
+        default_md = load_skill_markdown(spec)
         row, before = effective_prompt(db, class_id, spec)
         if row:
             row.name = spec['name']
             row.title = spec['title']
-            row.prompt_text = spec['prompt_text']
+            row.prompt_text = ''
             row.mounted_kb_groups = list(spec['default_kb_groups'])
             row.enabled = True
             row.updated_at = now()
-        record_prompt_revision(db, teacher, class_id, skill_id, before, spec['prompt_text'], source='reset')
+        record_prompt_revision(db, teacher, class_id, skill_id, before, default_md, source='reset')
         _sync_skill_to_legacy_agents(db, class_id, teacher.id, spec, '')
         audit(db, teacher, 'skill_reset', skill_id, class_id=class_id)
         db.commit()
@@ -1351,6 +1391,7 @@ def send_chat_message(
         f"{with_professional_ethics(skill_view['prompt_text'])}\n\n"
         f"【本次已显式挂载并检索命中的知识库依据（请自然吸收并标注引用）】\n{kb_context_block}\n\n"
         "请用清晰、温和、可直接落地的中文专业对话回复老师，并给 2 个简短的后续追问建议。"
+        "如涉及写学习故事或成长解读，务必从《指领性罗盘》12条官方线索（主动、专注、倾听、表达、好奇、探究、自信、适应、情绪、动作、表现、感受）中按真实证据自主匹配1-3条，绝不硬凑3条，也不自造盘外线索名；正文请自然融入知识依据，不要输出 [1][2] 裸编号或 teacher_notes 等英文内部字段名。"
         "严格返回 JSON：{\"reply\": \"完整回复正文\", \"suggested_followups\": [\"追问1\", \"追问2\"]}。"
     )
     if daily_preview:

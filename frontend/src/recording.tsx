@@ -36,6 +36,7 @@ import { DualBuddyPanel } from "./DualBuddyPanel";
 import { cleanActivityLabel } from "./spatialIntelligence";
 import { observationModels, TaskModelReceipt } from "./WorkspaceTools";
 import { tableSyncLabels } from "./WorkspaceData";
+import { SyncStatusBadge, SyncStatusCard, type SyncDetail } from "./SyncStatus";
 
 type Notice = (message: string, error?: boolean) => void;
 
@@ -702,6 +703,7 @@ export function ObservationDetail({
   onChanged,
   notice,
   onRegenerate,
+  onOpenSyncPanel,
 }: {
   id: string;
   children: Child[];
@@ -710,6 +712,7 @@ export function ObservationDetail({
   onChanged: () => void;
   notice: Notice;
   onRegenerate: (batchId: string) => void;
+  onOpenSyncPanel?: () => void;
 }) {
   const [row, setRow] = useState<Observation | null>(null);
   const [analysis, setAnalysis] = useState<Analysis>(blankAnalysis());
@@ -751,11 +754,31 @@ export function ObservationDetail({
     }, 1800);
     return () => window.clearInterval(timer);
   }, [id, processing]);
-  async function mutate(path: string, body: unknown) {
+  async function reloadDetail() {
+    const fresh = await api<Observation>(`/observations/${id}`);
+    apply(fresh);
+    return fresh;
+  }
+  async function mutate(path: string, body: unknown, onDone?: (next: Observation) => void) {
     setBusy(true);
     try {
-      apply(await post<Observation>(path, body));
+      const next = await post<Observation>(path, body);
+      apply(next);
       onChanged();
+      onDone?.(next);
+    } catch (error) {
+      notice((error as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function runSyncAction(fn: () => Promise<any>, describe: (res: any) => string) {
+    setBusy(true);
+    try {
+      const res = await fn();
+      await reloadDetail();
+      onChanged();
+      notice(describe(res));
     } catch (error) {
       notice((error as Error).message, true);
     } finally {
@@ -852,6 +875,9 @@ export function ObservationDetail({
             <Tag color={row.stage === "confirmed" ? "green" : "amber"}>
               {stageLabels[row.stage]}
             </Tag>
+            {row.stage === "confirmed" && !submissionView && (
+              <SyncStatusBadge detail={row.table_sync_detail} status={row.table_sync} compact />
+            )}
             <span>{row.source}</span>
           </div>
           <div className="dialog-body">
@@ -1047,7 +1073,109 @@ export function ObservationDetail({
                 {["review", "confirmed"].includes(row.stage) && (
                   <div className="obs-detail-grid">
                     <div className="obs-detail-main">
-                      {row.table_sync&&!submissionView&&<p className="muted">钉钉同步 · {tableSyncLabels[row.table_sync]}</p>}
+                      {!submissionView && (row.table_sync_detail || row.table_sync) && (() => {
+                        const detail: SyncDetail = row.table_sync_detail || {
+                          saved_local: true,
+                          stage: row.stage,
+                          status: row.table_sync || "demo",
+                          setup: row.table_sync || "demo",
+                          simulated: false,
+                          in_table: row.table_sync === "synced" ? "yes" : row.table_sync === "unknown" ? "uncertain" : ["pending", "sending", "check"].includes(row.table_sync || "") ? "pending" : "no",
+                          key: `observation:${row.id}`,
+                          revision: null,
+                          uncertain_revision: null,
+                          updated_at: null,
+                          error: "",
+                          allow_retry: false,
+                          table_url: "",
+                          next_action: "none",
+                          can_trigger: false,
+                        };
+                        return (
+                          <SyncStatusCard
+                            kind="observation"
+                            detail={detail}
+                            busy={busy}
+                            onQueue={() =>
+                              void runSyncAction(
+                                () => post(`/table-sync/observation/${row.id}/check`, {}),
+                                () =>
+                                  detail.simulated
+                                    ? "已加入体验班模拟同步队列（待同步），可点「执行模拟入表」查看结果。"
+                                    : "已加入本班观察档案钉钉同步队列（待同步）。",
+                              )
+                            }
+                            onCheck={() =>
+                              void runSyncAction(
+                                () => post(`/table-sync/observation/${row.id}/check`, {}),
+                                (res) =>
+                                  res?.status === "synced"
+                                    ? "按业务编号与版本回读一致，已确认入钉钉表（未产生重复行）。"
+                                    : res?.status === "unknown" && res?.allow_retry
+                                      ? "回读确认钉钉表尚无此行，现在可点「确认未入表，重新写入」。"
+                                      : res?.error
+                                        ? `回读结果：${res.error}`
+                                        : "已提交钉钉回读核对。",
+                              )
+                            }
+                            onRetryAfterCheck={() =>
+                              void runSyncAction(
+                                () => post(`/table-sync/observation/${row.id}/check?retry=true`, {}),
+                                () => "已重新加入钉钉同步队列（待同步）。",
+                              )
+                            }
+                            onRetryFailed={() =>
+                              void runSyncAction(
+                                () => post(`/table-sync/observation/${row.id}/check`, {}),
+                                () => "已重新加入钉钉同步队列（待同步）。",
+                              )
+                            }
+                            onRunDemoSync={() =>
+                              void runSyncAction(
+                                () =>
+                                  post(`/table-sync/demo-rehearsal/run?class_id=${encodeURIComponent(row.class_id)}`, {
+                                    kind: "observation",
+                                    identifier: row.id,
+                                  }),
+                                (res) =>
+                                  !res?.processed
+                                    ? "当前状态已最新。"
+                                    : res.status === "synced"
+                                      ? "模拟写入成功，并已按业务编号和版本回读一致（已入钉钉表）。"
+                                      : res.status === "unknown"
+                                        ? `模拟进入待核实：${res.error || "请先点「回读核对钉钉」"}`
+                                        : res.status === "failed"
+                                          ? `模拟明确失败（未写入钉钉表）：${res.error || "请核对权限或字段"}`
+                                          : "已执行模拟同步步骤。",
+                              )
+                            }
+                            onEnableDemoRehearsal={() =>
+                              void runSyncAction(
+                                () =>
+                                  post(
+                                    `/table-sync/demo-rehearsal/enable?class_id=${encodeURIComponent(row.class_id)}`,
+                                    {},
+                                  ),
+                                () => "已开启体验班模拟回执演练，可演练 4 种同步状态。",
+                              )
+                            }
+                            onRefresh={() =>
+                              void runSyncAction(
+                                () => Promise.resolve(),
+                                () => "已刷新最新同步状态。",
+                              )
+                            }
+                            onOpenSyncPanel={
+                              onOpenSyncPanel
+                                ? () => {
+                                    onClose();
+                                    onOpenSyncPanel();
+                                  }
+                                : undefined
+                            }
+                          />
+                        );
+                      })()}
                       <LearningStory observation={row} value={analysis} onChange={setAnalysis} readOnly={!canEdit}/>
                       {!row.provenance.research_version&&<p className="story-version-note">这份原稿由早期规则生成。下方“按新版重新生成”会采用原研究的27个观测点，原稿仍保留。</p>}
                       <StoryEvidence observation={row} assets={row.assets} analysis={analysis} notes={submissionView?(row.safe_notes||""):row.notes}/>
@@ -1160,15 +1288,23 @@ export function ObservationDetail({
                     className="button primary"
                     disabled={busy}
                     onClick={() =>
-                      mutate(`/observations/${id}/review`, {
-                        version: row.version,
-                        analysis,
-                        review_seconds: Math.min(
-                          86400,
-                          Math.round((Date.now() - started.current) / 1000),
-                        ),
-                        display_opt_in: row.display_opt_in,
-                      })
+                      mutate(
+                        `/observations/${id}/review`,
+                        {
+                          version: row.version,
+                          analysis,
+                          review_seconds: Math.min(
+                            86400,
+                            Math.round((Date.now() - started.current) / 1000),
+                          ),
+                          display_opt_in: row.display_opt_in,
+                        },
+                        (next) => {
+                          const syncTag = next.table_sync ? tableSyncLabels[next.table_sync] : "";
+                          const baseMsg = row.stage === "confirmed" ? "已保存审核修订到工作台" : "已确认并归档到工作台";
+                          notice(syncTag ? `${baseMsg} · 钉钉状态：${syncTag}` : baseMsg);
+                        },
+                      )
                     }
                   >
                     {busy ? (

@@ -34,7 +34,7 @@ if url.startswith("sqlite"):
 
 def init_database():
     from . import models  # noqa: F401
-    from . import agent_models, growth, identity, table_sync  # noqa: F401
+    from . import agent_models, care_agent, child_album, family_books, growth, growth_books, growth_illustrations, identity, table_sync  # noqa: F401
 
     Base.metadata.create_all(engine)
     if engine.dialect.name == "sqlite":

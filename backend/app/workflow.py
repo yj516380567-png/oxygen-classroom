@@ -258,7 +258,9 @@ def worker_loop():
             batch_processed = process_batch()
             from .table_sync import process_next as process_sync
             synced = process_sync()
-            if not claimed and not delivered and not transcribed and not batch_processed and not synced:
+            from .growth_books import process_next as process_growth_book
+            book_processed = process_growth_book()
+            if not claimed and not delivered and not transcribed and not batch_processed and not synced and not book_processed:
                 time.sleep(1)
         except Exception:
             logger.exception("Worker polling failed")

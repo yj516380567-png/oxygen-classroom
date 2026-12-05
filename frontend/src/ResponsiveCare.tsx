@@ -4,6 +4,7 @@ import {
   BookOpen,
   BookOpenCheck,
   CheckCircle2,
+  Database,
   HeartHandshake,
   Loader2,
   Mic,
@@ -16,11 +17,23 @@ import {
 } from "lucide-react";
 import { api, patch, post, submissionView, type Child } from "./api";
 import { DualBuddyPanel } from "./DualBuddyPanel";
+import { CareEvidenceCards, CareKnowledgeSources, CareKnowledgeStatus, type KnowledgeSource } from "./CareEvidenceCards";
+import { CareAgentInbox } from "./CareAgentInbox";
+import {
+  DemoRehearsalBar,
+  syncBucket,
+  SyncStatusBadge,
+  SyncStatusCard,
+  type DemoRehearsalState,
+  type SyncDetail,
+} from "./SyncStatus";
 import {
   CareAnomalyRadarPanel,
   CaseLibraryPanel,
   SeminarPackModal,
+  type BookFigure,
   type CareCase,
+  type CareSchema,
   type RadarResponse,
   type SeminarPack,
   type StarDraft,
@@ -63,8 +76,8 @@ const quickPrompts = [
 ];
 
 const syncLabels: Record<string,string> = {
-  not_requested: "仅工作台", pending: "待同步", sending: "正在同步", check: "正在读回核对",
-  synced: "已同步钉钉", unknown: "同步待核实", failed: "同步未完成",
+  not_requested: "仅本地 · 未入表", pending: "待同步", sending: "正在写入钉钉表", check: "正在回读核对",
+  synced: "已入钉钉表", unknown: "远端待核实", failed: "同步未完成", withdrawn: "仅本地 · 表中已撤回",
   unbound: "等待绑定钉钉", invalid: "钉钉字段待核对", paused: "钉钉同步暂停", demo: "体验班仅本机",
 };
 const memoryLabels: Record<string,string> = {
@@ -86,19 +99,23 @@ type Suggestions = Record<(typeof fields)[number][0],string>;
 type Answer = Suggestions & {
   source:string;chapter:string;mode:"ai"|"method"|"urgent";model:string;suggestion_id?:string;
   evidence?:MediaEvidence[];memory?:MemoryRef[];memory_status?:string;media_status?:string;
-  domains?:string[];nonverbal_cues?:string[];hypotheses?:Hypothesis[];star?:StarDraft;
+  domains?:string[];nonverbal_cues?:string[];schemas?:CareSchema[];book_figures?:BookFigure[];
+  hypotheses?:Hypothesis[];star?:StarDraft;
   matched_cases?:CareCase[];human_boundary?:string;
+  knowledge_sources?:KnowledgeSource[];knowledge_candidates?:KnowledgeSource[];
 };
 type Draft = Question & Suggestions & {
   day:string;guidance:string;response:string;reaction:string;suggestion_id?:string;sync?:boolean;
   domains:string[];teacher_intent:string;star:StarDraft;matched_case_ids:string[];
+  schema_ids:string[];book_figure_ids:string[];
+  observed_count?:number|null;observed_seconds?:number|null;
 };
 type RecordRow = Draft & {
-  id:string;version:number;sync_state:string;editable:boolean;allow_retry:boolean;can_resync?:boolean;
+  id:string;version:number;sync_state:string;sync_error?:string;sync_detail?:SyncDetail;editable:boolean;allow_retry:boolean;can_resync?:boolean;
   attachments:CareMedia[];evidence:MediaEvidence[];memory:MemoryRef[];reference:string;child_name:string;
-  matched_cases?:CareCase[];
+  matched_cases?:CareCase[];schemas?:CareSchema[];book_figures?:BookFigure[];
 };
-type RecordPage = {records:RecordRow[];has_more:boolean;sync_setup:string;table_url?:string};
+type RecordPage = {records:RecordRow[];has_more:boolean;sync_setup:string;table_url?:string;demo_rehearsal?:DemoRehearsalState|null};
 type Mask = {x:number;y:number;width:number;height:number};
 type CareSubTab = "evidence" | "radar" | "cases";
 
@@ -207,6 +224,7 @@ export function ResponsiveCare({
   onJumpDaily,
   onJumpGrowth,
   onJump3D,
+  onOpenSyncPanel,
 }: {
   classId: string;
   children: Child[];
@@ -218,8 +236,10 @@ export function ResponsiveCare({
   onJumpDaily?: () => void;
   onJumpGrowth?: () => void;
   onJump3D?: () => void;
+  onOpenSyncPanel?: () => void;
 }) {
   const [subTab, setSubTab] = useState<CareSubTab>("evidence");
+  const [showEvidenceCards, setShowEvidenceCards] = useState(false);
   const [question, setQuestion] = useState(emptyQuestion);
   const [media, setMedia] = useState<CareMedia[]>([]);
   const [draftMedia, setDraftMedia] = useState<CareMedia[]>([]);
@@ -231,15 +251,17 @@ export function ResponsiveCare({
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [setup, setSetup] = useState("");
   const [table, setTable] = useState("");
+  const [rehearsal, setRehearsal] = useState<DemoRehearsalState | null>(null);
+  const [syncFilter, setSyncFilter] = useState<"all" | "local" | "pending" | "uncertain" | "synced" | "failed">("all");
   const [loaded, setLoaded] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [focus, setFocus] = useState(initialRecord || "");
+  const [openedRecords, setOpenedRecords] = useState<Record<string, boolean>>({});
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmRetry, setConfirmRetry] = useState("");
   const [radar, setRadar] = useState<RadarResponse | null>(null);
   const [radarLoading, setRadarLoading] = useState(false);
   const [seminarPack, setSeminarPack] = useState<SeminarPack | null>(null);
@@ -259,6 +281,7 @@ export function ResponsiveCare({
     setRecords(previous => offset ? [...previous, ...response.records.filter(row => !previous.some(item => item.id === row.id))] : response.records);
     setSetup(response.sync_setup);
     setTable(response.table_url || "");
+    setRehearsal(response.demo_rehearsal || null);
     setHasMore(response.has_more);
     setLoaded(true);
   }
@@ -287,7 +310,7 @@ export function ResponsiveCare({
     return () => controller.abort();
   }, [classId]);
 
-  const hasPending = records.some(pending);
+  const hasPending = !rehearsal?.active && records.some(pending);
   useEffect(() => {
     if (!hasPending) return;
     const controller = new AbortController();
@@ -409,10 +432,21 @@ export function ResponsiveCare({
     setDraftMedia(media);
     const guidance = answer ? [answer.source, answer.chapter].filter(Boolean).join(" · ") : "";
     const activeDomains = selectedDomains.length ? selectedDomains : (answer?.domains || []);
+    const schemaSummary = answer?.schemas?.length
+      ? `疑似行为图式：${answer.schemas.map(s => `「${s.name}（${s.english}，${s.book_chapter}）」`).join("、")}`
+      : "";
+    const figureSummary = answer?.book_figures?.length
+      ? `书中图示参照：${answer.book_figures.map(f => `${f.code}《${f.title}》`).join("、")}`
+      : "";
     const starDraft: StarDraft = {
       s: answer?.star?.s || `${question.scene}（${question.age}）：${question.question}`,
       t: confirmedIntent
-        ? `可见信号：${answer?.signals || question.question}；教师确认意图：${confirmedIntent}`
+        ? [
+            `可见信号：${answer?.signals || question.question}`,
+            schemaSummary,
+            figureSummary,
+            `教师确认意图：${confirmedIntent}`,
+          ].filter(Boolean).join("；")
         : answer?.star?.t || "",
       a: answer?.star?.a || answer?.action || "",
       r: answer?.star?.r || "",
@@ -433,6 +467,8 @@ export function ResponsiveCare({
       teacher_intent: confirmedIntent,
       star: starDraft,
       matched_case_ids: (answer?.matched_cases || []).map(c => c.id),
+      schema_ids: (answer?.schemas || []).map(s => s.id),
+      book_figure_ids: (answer?.book_figures || []).map(f => f.id),
     });
     requestAnimationFrame(() => editor.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
   }
@@ -446,6 +482,8 @@ export function ResponsiveCare({
       teacher_intent: row.teacher_intent || "",
       star: row.star || {},
       matched_case_ids: row.matched_case_ids || [],
+      schema_ids: row.schema_ids || (row.schemas || []).map(s => s.id),
+      book_figure_ids: row.book_figure_ids || (row.book_figures || []).map(f => f.id),
     });
     setDraftMedia(row.attachments);
     setConfirmDelete(false); setError(""); setMessage("");
@@ -471,7 +509,20 @@ export function ResponsiveCare({
         setSelectedDomains([]);
       }
       setDraft(null); setEditing(null);
-      setMessage(row.reaction ? "已保存照护记录（含五类初筛与教师意图确认）。" : "已保存，可稍后在「待补幼儿回应」里补记孩子反应。");
+      const syncHint =
+        row.sync_state === "pending"
+          ? "已加入钉钉同步队列（待同步）。"
+          : row.sync_state === "synced"
+            ? "已同步到本班钉钉表。"
+            : row.sync_state === "not_requested"
+              ? "当前仅保存在工作台，未入钉钉表；如需入表可点记录旁的「同步到钉钉表」。"
+              : row.sync_state === "demo"
+                ? "当前仅保存在体验班本机。"
+                : "";
+      setMessage(
+        (row.reaction ? "已保存照护记录到工作台。" : "已保存到工作台，可稍后在「待补幼儿回应」补记孩子反应。")
+        + (syncHint ? " " + syncHint : ""),
+      );
       await Promise.all([refresh().catch(() => {}), refreshRadar().catch(() => {})]);
     } catch (e) { setError((e as Error).message); }
     finally { setWorking(""); }
@@ -489,9 +540,64 @@ export function ResponsiveCare({
     finally { setWorking(""); }
   }
 
+  async function queueCareSync(row: RecordRow) {
+    setOpenedRecords(cur => ({ ...cur, [row.id]: true }));
+    setWorking("sync"); setError(""); setMessage("");
+    try {
+      const res = await post<{ already_queued?: boolean }>("/table-sync/care/" + row.id + "/queue", {});
+      setMessage(
+        res.already_queued
+          ? "这条照护记录已在钉钉同步队列中，无需重复提交。"
+          : "已加入钉钉同步队列（待同步）。" + (rehearsal?.active ? " 下一步可点「执行模拟入表」查看写入与回读结果。" : ""),
+      );
+      await refresh();
+    } catch (e) { setError((e as Error).message); }
+    finally { setWorking(""); }
+  }
+
+  async function runDemoCareSync(row: RecordRow) {
+    setOpenedRecords(cur => ({ ...cur, [row.id]: true }));
+    setWorking("sync"); setError(""); setMessage("");
+    try {
+      const res = await post<{ processed?: boolean; status?: string; error?: string }>(
+        "/table-sync/demo-rehearsal/run?" + query,
+        { kind: "care", identifier: row.id },
+      );
+      if (!res.processed) setMessage("当前状态已最新，无需重复执行。");
+      else if (res.status === "synced") setMessage("模拟写入成功，并已按业务编号和版本回读一致（已入钉钉表）。");
+      else if (res.status === "unknown") setMessage("模拟结果待核实：" + (res.error || "请先点「回读核对钉钉」按业务编号和版本核对。"));
+      else if (res.status === "failed") setError("模拟明确失败（未写入钉钉表）：" + (res.error || "请核对权限或字段配置。"));
+      await refresh();
+    } catch (e) { setError((e as Error).message); }
+    finally { setWorking(""); }
+  }
+
+  async function enableDemoRehearsal() {
+    setWorking("sync"); setError(""); setMessage("");
+    try {
+      await post("/table-sync/demo-rehearsal/enable?" + query, {});
+      setMessage("已开启体验班模拟回执演练，并加载 4 种同步状态合成样例。");
+      await refresh();
+    } catch (e) { setError((e as Error).message); }
+    finally { setWorking(""); }
+  }
+
   async function check(row: RecordRow, retry = false, resync = false) {
-    setWorking("check"); setError(""); setConfirmRetry("");
-    try { await post("/table-sync/care/" + row.id + (resync ? "/resync" : "/check?retry=" + retry), {}); await refresh(); }
+    setOpenedRecords(cur => ({ ...cur, [row.id]: true }));
+    setWorking("check"); setError(""); setMessage("");
+    try {
+      const res = await post<{ status?: string; allow_retry?: boolean; error?: string }>(
+        "/table-sync/care/" + row.id + (resync ? "/resync" : "/check?retry=" + retry),
+        {},
+      );
+      if (resync) setMessage("已加入原片补同步队列（待同步）。");
+      else if (retry) setMessage("已重新加入钉钉同步队列（待同步）。");
+      else if (res?.status === "synced") setMessage("按业务编号与版本回读一致，已确认入钉钉表（未产生重复行）。");
+      else if (res?.status === "unknown" && res?.allow_retry) setMessage("回读确认钉钉表尚无此行，现在可以点击「确认未入表，重新写入」。");
+      else if (res?.error) setMessage("回读结果：" + res.error);
+      else setMessage("已提交同步核对处理。");
+      await refresh();
+    }
     catch (e) { setError((e as Error).message); }
     finally { setWorking(""); }
   }
@@ -668,6 +774,15 @@ export function ResponsiveCare({
 
     {subTab === "evidence" && (
       <>
+        <div className="button-row">
+          <button type="button" className="button" aria-expanded={showEvidenceCards}
+            onClick={() => setShowEvidenceCards(value => !value)}>{showEvidenceCards ? "收起幼儿循证卡" : "查看幼儿循证卡"}</button>
+        </div>
+        {showEvidenceCards && <CareEvidenceCards classId={classId} />}
+        <CareKnowledgeStatus classId={classId} admin={admin} />
+        {canEdit && <CareAgentInbox classId={classId} details={question} onConfirm={() => {
+          setShowEvidenceCards(false); void refresh().catch(issue => setError(issue.message));
+        }} />}
         <div className="care-top">
           <form className="care-card care-question" onSubmit={event => { event.preventDefault(); void ask(); }}>
             <h2><HeartHandshake size={19} />现场照护速记与循证整理</h2>
@@ -775,6 +890,89 @@ export function ResponsiveCare({
                   )}
                 </div>
 
+                {/* 1.5 行为图式（Schemas）与书中理论图示锚点 */}
+                {answer.mode !== "urgent" && (
+                  <section className="care-schema-panel" aria-label="行为图式与书中图示锚点">
+                    <div className="care-schema-head">
+                      <strong>
+                        <BookOpen size={15} />
+                        书中行为图式（Schemas）与理论图示点睛
+                      </strong>
+                      <small>{answer.source}</small>
+                    </div>
+
+                    {answer.schemas && answer.schemas.length > 0 ? (
+                      <div className="care-schema-list">
+                        {answer.schemas.map(sc => (
+                          <article key={sc.id} className="care-schema-card">
+                            <div className="care-schema-card-top">
+                              <div className="care-schema-title-row">
+                                <span className="care-schema-badge">
+                                  {sc.name} · {sc.english}
+                                </span>
+                                <span className="care-schema-piaget">{sc.piaget_process}</span>
+                              </div>
+                              <button
+                                type="button"
+                                className="text-button"
+                                onClick={() =>
+                                  setConfirmedIntent(
+                                    `结合现场可见表现，更偏向「${sc.name}（${sc.english}）」探索（${sc.book_chapter}），非故意抗拒。`,
+                                  )
+                                }
+                              >
+                                带入教师意图确认
+                              </button>
+                            </div>
+                            {sc.evidence && (
+                              <p className="care-schema-evidence">
+                                <b>本次可见依据：</b>{sc.evidence}
+                              </p>
+                            )}
+                            <p className="care-schema-meaning">{sc.core_meaning}</p>
+                            <small className="care-schema-chapter">
+                              书中对应：{sc.book_title} · {sc.book_chapter}
+                            </small>
+                            <div className="care-schema-callouts">
+                              <div className="care-schema-warn">
+                                <span>避免误判</span>
+                                <p>{sc.avoid_misread}</p>
+                              </div>
+                              <div className="care-schema-scaffold">
+                                <span>顺应图式的材料建议</span>
+                                <p>{sc.material_scaffold}</p>
+                              </div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="care-schema-empty">
+                        本次偏生活常规或情绪安全照护，暂未见明显重复性行为图式（按实事求是不硬套）。
+                      </p>
+                    )}
+
+                    {!!answer.book_figures?.length && (
+                      <div className="care-book-figure-box">
+                        <small className="care-book-figure-kicker">书中对应理论图示 / 参照表（供 STAR 循证对照）</small>
+                        <div className="care-book-figure-list">
+                          {answer.book_figures.map(fg => (
+                            <div key={fg.id} className="care-book-figure-item">
+                              <div className="care-book-figure-head">
+                                <span className="care-figure-pill">{fg.code}</span>
+                                <strong>{fg.title}</strong>
+                                <small>{fg.chapter}</small>
+                              </div>
+                              <p className="care-book-figure-use">{fg.star_use}</p>
+                              <small className="care-book-figure-summary">{fg.summary}</small>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 {/* 2. 显性人机边界：教师意图确认门禁 */}
                 {answer.mode !== "urgent" && !!answer.hypotheses?.length && (
                   <div className={`care-intent-gate ${confirmedIntent.trim() ? "confirmed" : ""}`}>
@@ -830,7 +1028,22 @@ export function ResponsiveCare({
                     <summary>查看 典型事件结构初稿（可直接归档/教研）</summary>
                     <div className="care-star-grid compact">
                       <div className="care-star-cell"><b>S 情境</b><p>{answer.star.s}</p></div>
-                      <div className="care-star-cell"><b>T 线索与意图</b><p>{confirmedIntent ? `教师确认：${confirmedIntent}` : answer.star.t}</p></div>
+                      <div className="care-star-cell">
+                        <b>T 线索、图式与意图</b>
+                        <p>
+                          {confirmedIntent
+                            ? [
+                                answer.schemas?.length
+                                  ? `疑似行为图式：${answer.schemas.map(s => `「${s.name}（${s.english}）」`).join("、")}`
+                                  : "",
+                                answer.book_figures?.length
+                                  ? `书中图示：${answer.book_figures.map(f => `${f.code}《${f.title}》`).join("、")}`
+                                  : "",
+                                `教师确认：${confirmedIntent}`,
+                              ].filter(Boolean).join("；")
+                            : answer.star.t}
+                        </p>
+                      </div>
                       <div className="care-star-cell"><b>A 回应参考</b><p>{answer.star.a}</p></div>
                       <div className="care-star-cell"><b>R 反应与追踪</b><p>{answer.star.r}</p></div>
                     </div>
@@ -860,6 +1073,9 @@ export function ResponsiveCare({
                 )}
 
                 {!!answer.media_status && mediaLabels[answer.media_status] && <small>{mediaLabels[answer.media_status]}</small>}
+                <CareKnowledgeSources sources={answer.knowledge_sources} title="STAR 已引用出处" />
+                <CareKnowledgeSources sources={answer.knowledge_candidates?.filter(item =>
+                  !answer.knowledge_sources?.some(source => source.id === item.id))} title="可核对的知识段落" />
                 {evidence(answer.evidence || [], media)}
                 {!!answer.memory_status && memoryLabels[answer.memory_status] && <p className="muted">{memoryLabels[answer.memory_status]}</p>}
                 <MemorySources items={answer.memory || []} onOpen={onSource} />
@@ -920,6 +1136,8 @@ export function ResponsiveCare({
                   teacher_intent: confirmedIntent,
                   star: answer?.star || {},
                   matched_case_ids: (answer?.matched_cases || []).map(c => c.id),
+                  schema_ids: (answer?.schemas || []).map(s => s.id),
+                  book_figure_ids: (answer?.book_figures || []).map(f => f.id),
                 });
               }
               setMessage("已将双搭子采纳建议写入照护「建议做法」，请核对后保存。");
@@ -953,6 +1171,12 @@ export function ResponsiveCare({
             </div>
           </div>
           <label>现场行为描述（事实）<textarea rows={2} value={draft.question} maxLength={1600} onChange={e => changeDraft({ question: e.target.value })} /></label>
+          <div className="care-fields">
+            <label>现场观察次数<input type="number" min={0} max={1000} value={draft.observed_count ?? ""}
+              placeholder="待观察" onChange={event => changeDraft({ observed_count: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+            <label>现场观察时长（秒）<input type="number" min={0} max={86400} value={draft.observed_seconds ?? ""}
+              placeholder="待观察" onChange={event => changeDraft({ observed_seconds: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+          </div>
           <label>教师确认意图（专业解读 · 由教师判断）
             <textarea rows={2} value={draft.teacher_intent} maxLength={1200}
               placeholder="写下你结合孩子近期状态确认的意图判断（例如：更像包裹图式探索 / 午睡前疲倦安抚）"
@@ -970,7 +1194,9 @@ export function ResponsiveCare({
           {assets(draftMedia, true, true)}
           {draft.guidance && <details><summary>本次参考来源</summary><p>{draft.guidance}</p></details>}
           {(setup === "ready" || setup === "paused") && <label className="care-inline">
-            <input type="checkbox" checked={draft.sync ?? true} onChange={e => changeDraft({ sync: e.target.checked })} />同步到本班钉钉表
+            <input type="checkbox" checked={draft.sync ?? true} onChange={e => changeDraft({ sync: e.target.checked })} />
+            <span>同步到本班钉钉表{rehearsal?.active ? "（体验班模拟表）" : ""}</span>
+            <small className="muted">（不勾选则仅保存在本机工作台，稍后也可一键入表）</small>
           </label>}
           {confirmDelete && <p className="care-feedback care-error">移除后，已同步内容也会在钉钉标记撤回。</p>}
           <div className="button-row">
@@ -983,58 +1209,206 @@ export function ResponsiveCare({
 
         <section className="care-card care-history">
           <header>
-            <div><h2>照护记录档案</h2><small>{setup === "ready" ? "本班钉钉表已绑定" : syncLabels[setup] || "正在读取连接"}</small></div>
-            <div className="button-row">{table && <a className="button" href={table} target="_blank" rel="noreferrer">班级钉钉表</a>}
-              <button className="button" onClick={() => void refresh().catch(e => setError(e.message))}>刷新</button></div>
-          </header>
-          <div className="button-row">
-            <button type="button" className={"button" + (!waiting && !focus ? " primary" : "")} onClick={() => { setWaiting(false); setFocus(""); }}>全部记录</button>
-            <button type="button" className={"button" + (waiting ? " primary" : "")} onClick={() => { setWaiting(true); setFocus(""); }}>待补幼儿回应</button>
-          </div>
-          {!records.length && <p>{loaded ? (waiting ? "目前没有待补幼儿回应的记录。" : "当前没有照护记录。") : "正在读取记录。"}</p>}
-          {records.map(row => <details key={row.id} open={focus === row.id ? true : undefined}>
-            <summary>
-              <strong>{row.child_name || "未关联幼儿"} · {row.scene}</strong>
-              <time>{row.day}</time>
-              <span>{row.question || "素材提问"}</span>
-              <small>{row.reaction ? "已补幼儿回应" : "待补幼儿回应"} · {syncLabels[row.sync_state] || row.sync_state}</small>
-            </summary>
-            {!!row.domains?.length && (
-              <div className="care-domain-row" style={{ marginTop: 10 }}>
-                {row.domains.map(d => <span key={d} className="care-domain-pill">{d}</span>)}
-                {row.teacher_intent && <span className="care-intent-pill">✓ 教师已确认意图</span>}
-              </div>
-            )}
-            {row.teacher_intent && (
-              <p className="care-record-intent">
-                <b>教师确认意图：</b>{row.teacher_intent}
-              </p>
-            )}
-            <dl>{([...fields, ["response", "教师实际做法"], ["reaction", "幼儿实际回应"]] as const).map(([field, label]) => row[field] &&
-              <div key={field}><dt>{label}</dt><dd>{row[field]}</dd></div>)}</dl>
-            {(row.reference || row.guidance) && <p>{row.reference || row.guidance}</p>}
-            <MemorySources items={row.memory} onOpen={onSource} />
-            {evidence(row.evidence, row.attachments)}
-            {assets(row.attachments)}
-            <div className="button-row">
-              <button
-                type="button"
-                className="button"
-                disabled={seminarBusy}
-                onClick={() => void openSeminarPack({ record_id: row.id })}
-              >
-                <Users size={14} /> 生成五步闭环教研包
-              </button>
-              {admin && row.can_resync && <button className="button" disabled={!!working} onClick={() => void check(row, false, true)}>补同步原片</button>}
-              {row.editable && canEdit && <button className="button" disabled={!!working} onClick={() => editRecord(row)}>{row.reaction ? "编辑记录" : "补幼儿回应"}</button>}
-              {admin && setup === "ready" && row.sync_state === "unknown" && <button className="button" disabled={!!working} onClick={() => void check(row)}>核对钉钉</button>}
-              {admin && setup === "ready" && row.sync_state === "failed" && <button className="button" disabled={!!working} onClick={() => void check(row)}>重新同步</button>}
-              {admin && row.allow_retry && (confirmRetry === row.id ?
-                <button className="button" onClick={() => void check(row, true)}>确认重试</button> :
-                <button className="button" onClick={() => setConfirmRetry(row.id)}>核对后重试</button>)}
+            <div>
+              <h2>照护记录档案</h2>
+              <small>
+                {setup === "ready"
+                  ? (rehearsal?.active ? "体验班模拟钉钉表已启用 · 支持 4 状态回读演练" : "本班钉钉照护表已绑定并启用")
+                  : syncLabels[setup] || "正在读取连接"}
+              </small>
             </div>
-          </details>)}
-          {hasMore && <button className="button" onClick={() => void refresh(records.length).catch(e => setError(e.message))}>查看更早记录</button>}
+            <div className="button-row">
+              {table && <a className="button" href={table} target="_blank" rel="noreferrer">班级钉钉表</a>}
+              {onOpenSyncPanel && !submissionView && (
+                <button type="button" className="button" onClick={onOpenSyncPanel}>
+                  <Database size={14} /> 钉钉同步管理
+                </button>
+              )}
+              <button type="button" className="button" onClick={() => void refresh().catch(e => setError(e.message))}>刷新</button>
+            </div>
+          </header>
+
+          {!submissionView && (
+            <DemoRehearsalBar
+              classId={classId}
+              rehearsal={rehearsal}
+              focusKind="care"
+              busy={!!working}
+              onChanged={() => refresh()}
+              notice={(msg, isErr) => { if (isErr) { setError(msg); } else { setError(""); setMessage(msg); } }}
+              onOpenSyncPanel={onOpenSyncPanel}
+            />
+          )}
+
+          {(() => {
+            const counts = { local: 0, pending: 0, uncertain: 0, synced: 0, failed: 0 };
+            for (const r of records) {
+              const b = syncBucket(r.sync_detail?.status || r.sync_state);
+              if (b in counts) counts[b as keyof typeof counts] += 1;
+            }
+            const visibleRecords = syncFilter === "all"
+              ? records
+              : records.filter(r => syncBucket(r.sync_detail?.status || r.sync_state) === syncFilter);
+            return (
+              <>
+                <div className="sync-summary-bar" aria-label="照护记录筛选与同步状态统计">
+                  <div className="sync-summary-filters">
+                    <button type="button" className={`sync-filter-pill ${!waiting && !focus && syncFilter === "all" ? "active" : ""}`}
+                      onClick={() => { setWaiting(false); setFocus(""); setSyncFilter("all"); }}>
+                      全部 <b>{records.length}</b>
+                    </button>
+                    <button type="button" className={`sync-filter-pill ${waiting ? "active" : ""}`}
+                      onClick={() => { setWaiting(true); setFocus(""); setSyncFilter("all"); }}>
+                      待补幼儿回应
+                    </button>
+                    {!submissionView && (
+                      <>
+                        <button type="button" className={`sync-filter-pill ${syncFilter === "local" ? "active" : ""}`}
+                          onClick={() => { setWaiting(false); setFocus(""); setSyncFilter("local"); }}>
+                          仅本地 <b>{counts.local}</b>
+                        </button>
+                        <button type="button" className={`sync-filter-pill ${syncFilter === "pending" ? "active" : ""}`}
+                          onClick={() => { setWaiting(false); setFocus(""); setSyncFilter("pending"); }}>
+                          待同步 <b>{counts.pending}</b>
+                        </button>
+                        <button type="button" className={`sync-filter-pill ${syncFilter === "uncertain" ? "active" : ""}`}
+                          onClick={() => { setWaiting(false); setFocus(""); setSyncFilter("uncertain"); }}>
+                          远端待核实 <b>{counts.uncertain}</b>
+                        </button>
+                        <button type="button" className={`sync-filter-pill ${syncFilter === "synced" ? "active" : ""}`}
+                          onClick={() => { setWaiting(false); setFocus(""); setSyncFilter("synced"); }}>
+                          已入钉钉表 <b>{counts.synced}</b>
+                        </button>
+                        {counts.failed > 0 && (
+                          <button type="button" className={`sync-filter-pill ${syncFilter === "failed" ? "active" : ""}`}
+                            onClick={() => { setWaiting(false); setFocus(""); setSyncFilter("failed"); }}>
+                            同步未完成 <b>{counts.failed}</b>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {!visibleRecords.length && (
+                  <p>
+                    {loaded
+                      ? (waiting
+                          ? "目前没有待补幼儿回应的记录。"
+                          : syncFilter !== "all"
+                            ? "当前同步状态筛选下暂无照护记录。"
+                            : "当前没有照护记录。")
+                      : "正在读取记录。"}
+                  </p>
+                )}
+
+                {visibleRecords.map(row => {
+                  const detail: SyncDetail = row.sync_detail || {
+                    saved_local: true,
+                    status: row.sync_state,
+                    setup: setup || "demo",
+                    simulated: !!rehearsal?.active,
+                    in_table: row.sync_state === "synced" ? "yes" : row.sync_state === "unknown" ? "uncertain" : pending(row) ? "pending" : "no",
+                    key: `care:${row.id}`,
+                    revision: null,
+                    uncertain_revision: null,
+                    updated_at: null,
+                    error: row.sync_error || "",
+                    allow_retry: row.allow_retry,
+                    table_url: table,
+                    next_action: "none",
+                    can_trigger: false,
+                  };
+                  const isOpen =
+                    openedRecords[row.id] ??
+                    (focus === row.id || (!!rehearsal?.active && ["unknown", "failed"].includes(detail.status)));
+                  return (
+                    <details
+                      key={row.id}
+                      open={isOpen}
+                      onToggle={event => {
+                        const nextOpen = event.currentTarget.open;
+                        setOpenedRecords(cur => (cur[row.id] === nextOpen ? cur : { ...cur, [row.id]: nextOpen }));
+                      }}
+                    >
+                      <summary>
+                        <strong>{row.child_name || "未关联幼儿"} · {row.scene}</strong>
+                        <time>{row.day}</time>
+                        <span>{row.question || "素材提问"}</span>
+                        <span className="sync-entry-summary">
+                          <small>{row.reaction ? "已补幼儿回应" : "待补幼儿回应"}</small>
+                          {!submissionView && <SyncStatusBadge detail={detail} compact />}
+                        </span>
+                      </summary>
+                      {!submissionView && (
+                        <SyncStatusCard
+                          kind="care"
+                          detail={detail}
+                          busy={!!working}
+                          onQueue={() => void queueCareSync(row)}
+                          onCheck={() => void check(row, false)}
+                          onRetryAfterCheck={() => void check(row, true)}
+                          onRetryFailed={() => void check(row, false)}
+                          onRunDemoSync={() => void runDemoCareSync(row)}
+                          onRefresh={() => void refresh().catch(e => setError(e.message))}
+                          onOpenSyncPanel={onOpenSyncPanel}
+                          onEnableDemoRehearsal={() => void enableDemoRehearsal()}
+                          extraActions={admin && row.can_resync ? (
+                            <button type="button" className="button small" disabled={!!working} onClick={() => void check(row, false, true)}>
+                              补同步原片
+                            </button>
+                          ) : undefined}
+                        />
+                      )}
+                      {(!!row.domains?.length || !!row.schemas?.length || !!row.book_figures?.length) && (
+                        <div className="care-domain-row" style={{ marginTop: 10 }}>
+                          {(row.domains || []).map(d => <span key={d} className="care-domain-pill">{d}</span>)}
+                          {(row.schemas || []).map(sc => (
+                            <span key={sc.id} className="care-schema-pill" title={`${sc.book_title} · ${sc.book_chapter}`}>
+                              图式：{sc.name}（{sc.english}）
+                            </span>
+                          ))}
+                          {(row.book_figures || []).map(fg => (
+                            <span key={fg.id} className="care-figure-pill" title={`${fg.chapter}：${fg.summary}`}>
+                              {fg.code} {fg.title}
+                            </span>
+                          ))}
+                          {row.teacher_intent && <span className="care-intent-pill">✓ 教师已确认意图</span>}
+                        </div>
+                      )}
+                      {row.teacher_intent && (
+                        <p className="care-record-intent">
+                          <b>教师确认意图：</b>{row.teacher_intent}
+                        </p>
+                      )}
+                      <dl>{([...fields, ["response", "教师实际做法"], ["reaction", "幼儿实际回应"]] as const).map(([field, label]) => row[field] &&
+                        <div key={field}><dt>{label}</dt><dd>{row[field]}</dd></div>)}</dl>
+                      {(row.reference || row.guidance) && <p>{row.reference || row.guidance}</p>}
+                      <MemorySources items={row.memory} onOpen={onSource} />
+                      {evidence(row.evidence, row.attachments)}
+                      {assets(row.attachments)}
+                      <div className="button-row">
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={seminarBusy}
+                          onClick={() => void openSeminarPack({ record_id: row.id })}
+                        >
+                          <Users size={14} /> 生成五步闭环教研包
+                        </button>
+                        {row.editable && canEdit && (
+                          <button type="button" className="button" disabled={!!working} onClick={() => editRecord(row)}>
+                            {row.reaction ? "编辑记录" : "补幼儿回应"}
+                          </button>
+                        )}
+                      </div>
+                    </details>
+                  );
+                })}
+              </>
+            );
+          })()}
+          {hasMore && <button type="button" className="button" onClick={() => void refresh(records.length).catch(e => setError(e.message))}>查看更早记录</button>}
         </section>
       </>
     )}

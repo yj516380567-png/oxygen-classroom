@@ -1021,7 +1021,7 @@ def run_task(identifier,token):
             if row.capability=='daily':
                 from .daily_routes import extract_draft, ExtractInput
                 # Reuse source/measurement validation rather than create a parallel daily system.
-                output=extract_draft(ExtractInput(class_id=row.class_id,day=day,text=row.instruction),teacher,db,
+                output=extract_draft(ExtractInput(class_id=row.class_id,day=day,text=row.instruction,class_log=True),teacher,db,
                                      selected_model=model_snapshot.get('daily'),business_id=row.id,
                                      effort=task_models.effort_for('daily',model_snapshot,'low'),
                                      strict_effort=bool(model_snapshot.get('_efforts',{}).get('daily')))

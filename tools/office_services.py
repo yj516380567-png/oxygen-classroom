@@ -39,14 +39,18 @@ def formal_config():
             'FACE_MATCH_THRESHOLD', 'FACE_MIN_MARGIN', 'VISION_MODELS_PATH',
             'AI_MODE', 'TEXT_PROVIDER', 'VISION_PROVIDER', 'CODEX_HOME', 'CODEX_BINARY',
             'CODEX_PERSIST_THREADS', 'CODEX_MODEL',
-            'PARENT_TOUR_VOICE_PATH',
+            'PARENT_TOUR_VOICE_PATH', 'PARENT_TOUR_REALTIME_ENABLED', 'FAMILY_REALTIME_ENABLED',
+            'DOUBAO_REALTIME_API_KEY', 'DOUBAO_REALTIME_VOICE', 'FAMILY_BOOKS_ENABLED',
             'DINGTALK_CLASS_DEPARTMENTS', 'DINGTALK_SYNC_BINDINGS_PATH',
             'DINGTALK_CORP_ID', 'DINGTALK_APP_KEY', 'DINGTALK_APP_SECRET', 'DINGTALK_AGENT_ID')
     return {key:values[key] for key in keys if values.get(key) is not None}
 
 def overrides():
     if not formal:
-        return {'ORIGINAL_MEDIA_CLASS_ID':'demo-class'}
+        return {
+            'ORIGINAL_MEDIA_CLASS_ID': 'demo-class',
+            'DEMO_SYNC_REHEARSAL': os.environ.get('DEMO_SYNC_REHEARSAL', 'true'),
+        }
     config = formal_config()
     return {'AITABLE_SYNC_ENABLED':'false', **config, 'APP_MODE':'local', 'OFFICE_SAMPLE':'false',
             'PUBLIC_BASE_URL':f'http://127.0.0.1:{port}', 'ALLOWED_ORIGINS':f'http://127.0.0.1:{port}',

@@ -1,12 +1,13 @@
-from .agent_prompts import role_prompt
 import copy
 import hashlib
 import json
 import os
+import re
 import tempfile
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from random import SystemRandom
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -27,7 +28,6 @@ from .dingtalk_bridge import (
     run_dws,
     dictionaries,
 )
-from .log_template import deep_merge
 from .media import Storage, inspect_media, MediaError
 from .models import (
     Child,
@@ -75,6 +75,7 @@ class ExtractInput(BaseModel):
     day: str
     text: str = Field(min_length=1, max_length=12000)
     model_selection: task_models.Selection | None=None
+    class_log: bool = False
 
 
 class ResolveInput(BaseModel):
@@ -534,6 +535,20 @@ EXTRACTION_SCHEMA = {
     },
     "required": ["updates", "questions"],
 }
+_individual_fields = EXTRACTION_SCHEMA['properties']['updates']['items']['properties']
+_group_fields = {key: _individual_fields[key] for key in ('evidence', 'attendance', 'changes')}
+_group_fields.update(scope={'type': 'string', 'enum': ['all', 'others']},
+                     except_codes={'type': 'array', 'items': {'type': 'string'}})
+EXTRACTION_SCHEMA['properties']['group_updates'] = {
+    'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                              'properties': _group_fields, 'required': list(_group_fields)},
+}
+EXTRACTION_SCHEMA['required'].append('group_updates')
+
+CLASS_WORDS = re.compile(r'全班|全体|所有(?:的)?(?:小朋友|孩子|幼儿)|每个(?:小朋友|孩子|幼儿)|大家|都正常|都到齐|都到园|全勤')
+OTHER_CHILDREN = re.compile(r'其他(?:的)?(?:小朋友|孩子|幼儿|人|都)|其余|剩下的(?:小朋友|孩子|幼儿)|除(?:了|去)')
+PERIODS = {'temperature_morning': ('晨检', '晨测', '早上', '上午', '早晨', '早测', '早检'),
+           'temperature_noon': ('午检', '午测', '中午', '下午', '午间')}
 
 
 def extraction_patch(changes, safe_text):
@@ -569,18 +584,20 @@ def extraction_patch(changes, safe_text):
                         raise ValueError("大便次数需要实际整数")
                     value = int(value)
                     numerals = {
-                        0: ["零", "没大便", "没有大便", "未排便"],
+                        0: ["零次", "没大便", "没有大便", "未排便", "没拉", "没有拉", "没排便", "未大便"],
                         1: ["一次"],
                         2: ["两次", "二次"],
                         3: ["三次"],
+                        4: ["四次"], 5: ["五次"], 6: ["六次"], 7: ["七次"],
+                        8: ["八次"], 9: ["九次"], 10: ["十次"],
                     }
-                    if str(value) not in evidence and not any(
+                    if not re.search(rf'(?<![\d.]){value}\s*次', evidence) and not any(
                         word in evidence for word in numerals.get(value, [])
                     ):
                         raise ValueError("大便次数与原话不一致")
                 else:
                     value = str(value).removesuffix("℃").removesuffix("度")
-                    if value not in evidence:
+                    if not re.search(rf'(?<![\d.]){re.escape(value)}(?![\d.])', evidence):
                         raise ValueError("体温数值与原话不一致")
                 states[field] = "measured"
         path = field.split(".")
@@ -591,6 +608,151 @@ def extraction_patch(changes, safe_text):
     if patch.get("sleep_duration") == "未午睡":
         patch.setdefault("sleep_state", [])
     return patch, states
+
+
+def extraction_attendance(item):
+    evidence = item['evidence']
+    attendance = item['attendance']
+    absent = any(word in evidence for word in ['缺勤', '请假', '病假', '事假', '没来', '未到园', '没到园', '未入园'])
+    if attendance == 'present' and (absent or not any(word in evidence for word in [
+        '到园', '来园', '到齐', '全勤', '出勤', '在园', '到班', '入园',
+    ])):
+        return None
+    if attendance == 'absent' and not absent:
+        raise ValueError('缺勤标记需要教师的明确原话')
+    return attendance
+
+
+def scoped_changes(item, safe_text, token, questions, child=None):
+    evidence = item['evidence']
+    if not evidence or evidence not in safe_text:
+        raise ValueError('AI提取的原话依据需要核对，请分段描述后重试')
+    changes = []
+    for change in item['changes']:
+        quote, field = change['evidence'], change['field']
+        if not quote or quote not in safe_text:
+            raise ValueError('AI字段或原话依据不一致，请重新核对')
+        if child is None:
+            if quote not in evidence:
+                raise ValueError('班级项目需要引用相同范围的原话，请核对对象')
+        else:
+            codes = token.findall(quote)
+            if any(code != child.code for code in codes) or (not codes and OTHER_CHILDREN.search(quote)):
+                raise ValueError('项目原话与幼儿编号不一致，请重新核对')
+            if not codes:
+                # An unlabelled clause can follow its named child, including “他／她” after a group remark.
+                start = safe_text.index(evidence) + evidence.index(quote) if quote in evidence else safe_text.index(quote)
+                prior = list(token.finditer(safe_text[:start]))
+                tail = safe_text[prior[-1].end():start] if prior else ''
+                pronoun = bool(re.search(r'[他她](?!们)', quote))
+                if (not prior or prior[-1].group(1) != child.code
+                        or ((OTHER_CHILDREN.search(tail) or CLASS_WORDS.search(tail)) and not pronoun)):
+                    raise ValueError('项目原话的幼儿对象需要核对')
+        if field in PERIODS and not any(word in quote for word in PERIODS[field]):
+            name = child.name if child else '该组幼儿'
+            questions.append(f'{name}的体温记录「{quote}」属于晨检还是午检？请注明后再整理。')
+            continue
+        changes.append(change)
+    return extraction_patch(changes, safe_text)
+
+
+def merge_extraction_patch(fields, changes):
+    for key, value in changes.items():
+        if key == 'meals':
+            for meal, patch in value.items():
+                fields.setdefault('meals', {}).setdefault(meal, {}).update(patch)
+        else:
+            fields[key] = value
+
+
+def daily_draft_plan(result, children, safe_text, records, *, class_log, roster_questions=()):
+    known = {child.code: child for child in children}
+    token = re.compile(r'幼儿(' + '|'.join(re.escape(code) for code in sorted(known, key=len, reverse=True))
+                       + r')(?![a-zA-Z0-9])')
+    def display(line):
+        return token.sub(lambda match: known[match.group(1)].name, line)
+
+    questions = [*roster_questions, *result['questions']]
+    groups = []
+    for item in result.get('group_updates', []):
+        evidence = item['evidence']
+        excluded = set(item['except_codes'])
+        if not evidence or evidence not in safe_text:
+            raise ValueError('班级范围需要引用教师原话')
+        if item['scope'] == 'all' and CLASS_WORDS.search(evidence) and not excluded:
+            pass
+        elif item['scope'] == 'others' and OTHER_CHILDREN.search(evidence):
+            context_codes = set(token.findall(safe_text[:safe_text.index(evidence) + len(evidence)]))
+            if not excluded or not excluded <= context_codes:
+                questions.append('“其他小朋友”需要明确排除哪几名幼儿，请补充姓名。')
+                continue
+        else:
+            raise ValueError('班级范围与原话不一致，请核对全班或其余幼儿的表述')
+        fields, states = scoped_changes(item, safe_text, token, questions)
+        groups.append((excluded, fields, states, extraction_attendance(item), evidence))
+
+    individual = {}
+    for item in result['updates']:
+        child = known.get(item['code'])
+        if not child or child.code in individual or child.code not in token.findall(item['evidence']):
+            raise ValueError('原话依据与幼儿编号不一致，请重新核对')
+        fields, states = scoped_changes(item, safe_text, token, questions, child)
+        notes = item['notes']
+        if notes and (notes not in safe_text or OTHER_CHILDREN.search(notes)
+                      or any(code != child.code for code in token.findall(notes))):
+            raise ValueError('生活片段需要保留对应幼儿的原话')
+        individual[child.code] = (fields, states, extraction_attendance(item), item['evidence'], notes)
+
+    actionable = (any(fields or status or notes for fields, _, status, _, notes in individual.values())
+                  or any(fields or status for _, fields, _, status, _ in groups)
+                  or bool(re.search(r'按默认|一切正常|今天照常|没有异常|无异常|都正常', safe_text)))
+    full_class = bool(class_log and actionable)
+    updates = []
+    rng = SystemRandom()
+    for child in children:
+        fields, states, evidence = {}, {}, []
+        attendance, notes = None, ''
+        for excluded, change, sources, status, quote in groups:
+            if child.code not in excluded:
+                merge_extraction_patch(fields, change)
+                states.update(sources)
+                attendance = status or attendance
+                evidence.append(quote)
+        if child.code in individual:
+            change, sources, status, quote, notes = individual[child.code]
+            merge_extraction_patch(fields, change)
+            states.update(sources)
+            attendance = status or attendance
+            evidence.append(quote)
+        if not (full_class or fields or states or attendance or notes):
+            continue
+        current = records[child.id]
+        proposed = attendance or current['attendance']
+        attendance_source = 'teacher' if attendance else 'saved'
+        if full_class and proposed == 'unconfirmed':
+            proposed, attendance_source = 'present', 'default'
+        if proposed == 'absent':
+            fields, states, notes = {}, {}, ''
+        preview = daily.merge_observed_fields(copy.deepcopy(current['fields']), fields)
+        measurements = {**current['measurements'], **states}
+        daily.validate_record(preview, measurements)
+        update = {'child_id': child.id, 'name': child.name, 'code': child.code,
+                  'evidence': display('；'.join(dict.fromkeys(evidence))), 'fields': fields, 'measurements': states,
+                  'attendance': proposed if full_class else attendance, 'notes': notes}
+        if full_class:
+            prefills = {}
+            if proposed == 'present' and not questions:
+                for key, state in measurements.items():
+                    if state == 'pending':
+                        prefills[key] = rng.choice((1, 2)) if key == 'stool_count' else f'{rng.randint(363, 368) / 10:.1f}'
+            update.update(attendance_source=attendance_source, preview_fields=preview, prefills=prefills)
+        updates.append(update)
+    output = {'updates': updates, 'questions': list(dict.fromkeys(display(line) for line in questions)), 'class_log': class_log}
+    if full_class:
+        output['summary'] = {status: sum(item['attendance'] == status for item in updates)
+                             for status in ('present', 'absent')}
+        output['versions'] = {child_id: row['version'] for child_id, row in records.items()}
+    return output
 
 
 @router.post("/extract")
@@ -615,92 +777,52 @@ def extract_draft(body,teacher,db,*,selected_model=None,business_id=None,effort=
     require_class(teacher, body.class_id)
     daily.check_day(body.day)
     children = daily.roster(db, body.class_id)
-    safe_text = body.text
-    for child in sorted(children, key=lambda child: len(child.name), reverse=True):
-        safe_text = safe_text.replace(child.name, f"幼儿{child.code}")
-    safe_text = redact(safe_text, db)
-    from . import office_studio, skills_center
+    if not children:
+        raise HTTPException(422, '本班还没有可整理日志的幼儿')
+    from . import identity, office_studio
+    known = {child.id: child.code for child in children}
+    names = identity.roster_names(db, body.class_id)
+    for child in children:
+        if child.name.strip():
+            names[child.name].add(child.id)
+    roster_questions = []
+
+    def anonymize(match):
+        label = match[0]
+        candidates = names[label]
+        if len(candidates) == 1:
+            return f'幼儿{known[next(iter(candidates))]}'
+        roster_questions.append(f'“{label}”在本班名册中有多个匹配，请明确是哪位幼儿。')
+        return '【同名幼儿待核对】'
+
+    pattern = '|'.join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    safe_text = redact(re.sub(pattern, anonymize, body.text) if pattern else body.text, db)
     prompt = office_studio.effective_role_prompt(db, body.class_id, 'daily')
-    skill_ov = skills_center.effective_skill_override_for_role(db, body.class_id, 'daily')
-    if skill_ov and skill_ov not in prompt:
-        prompt += '\n\n【本班「照护与家园助手」自定义要求】：\n' + skill_ov
-    daily_kb_hits = skills_center.hybrid_retrieve_knowledge(
-        db,
-        body.class_id,
-        safe_text,
-        mounted_groups=skills_center.mounted_kb_groups_for_role(db, body.class_id, 'daily'),
-        limit=4,
-    )
+    extraction_id = uid()
     try:
         from .agent_runtime import scope
         with scope(
             body.class_id,
-            business_id or body.class_id,
+            business_id or extraction_id,
             "daily",
-            "提取教师实录中的生活字段",
-            kb_hits=daily_kb_hits,
-            thread_key=f"daily:{body.class_id}:{body.day}",
+            "整理生活观察日志的班级说明与个别覆盖项",
             thread_category="daily",
-            thread_title=f"【一日生活 · {body.day[5:]} 全班日志】",
+            thread_title=f"生活观察日志 · {body.day}",
+            ephemeral_override=True,
         ):
-          result = chat(
-            settings().text_model,
-            [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": json.dumps(
-                    {"original": safe_text,"codes": [child.code for child in children],
-                     "allowed_fields": EXTRACTION_FIELDS},ensure_ascii=False)},
-            ],schema=EXTRACTION_SCHEMA,effort=effort,codex_model=selected_model,strict_effort=strict_effort,
-          )
-        provider = result.pop("_provider", {})
-        known = {child.code: child for child in children}
-        updates = []
-        seen = set()
-        for item in result["updates"]:
-            child = known.get(item["code"])
-            if (
-                not child
-                or child.id in seen
-                or not item["evidence"]
-                or item["evidence"] not in safe_text
-            ):
-                raise ValueError("AI提取的对象或原话依据需要核对，请分段描述后重试")
-            if f"幼儿{child.code}" not in item["evidence"] and not any(
-                word in item["evidence"] for word in ["全班", "所有孩子", "全体幼儿"]
-            ):
-                raise ValueError("原话依据与幼儿编号不一致，请重新核对")
-            seen.add(child.id)
-            fields, changed_states = extraction_patch(item["changes"], safe_text)
-            merged = daily.defaults()
-            deep_merge(merged, fields)
-            states = {**dict.fromkeys(daily.MEASUREMENTS, "pending"), **changed_states}
-            daily.validate_record(merged, states)
-            attendance = item["attendance"]
-            if attendance == "present" and not any(
-                word in item["evidence"]
-                for word in ["到园", "来园", "到齐", "全勤", "出勤"]
-            ):
-                attendance = None
-            if attendance == "absent" and not any(
-                word in item["evidence"]
-                for word in ["缺勤", "请假", "没来", "未到园", "没到园"]
-            ):
-                raise ValueError("缺勤标记需要教师的明确原话")
-            if item["notes"] and item["notes"] not in safe_text:
-                raise ValueError("生活片段需要保留教师原话")
-            updates.append(
-                {
-                    "child_id": child.id,
-                    "name": child.name,
-                    "code": child.code,
-                    "evidence": item["evidence"],
-                    "fields": fields,
-                    "measurements": changed_states,
-                    "attendance": attendance,
-                    "notes": item["notes"],
-                }
+            result = chat(
+                settings().text_model,
+                [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(
+                        {"day": body.day, "original": safe_text, "codes": [child.code for child in children],
+                         "allowed_fields": EXTRACTION_FIELDS}, ensure_ascii=False)},
+                ], schema=EXTRACTION_SCHEMA, effort=effort, codex_model=selected_model, strict_effort=strict_effort,
             )
-        output = {"updates": updates, "questions": result["questions"]}
+        provider = result.pop("_provider", {})
+        records = {record['child_id']: record for record in daily.records_for_day(db, body.class_id, body.day)}
+        output = daily_draft_plan(result, children, safe_text, records, class_log=body.class_log,
+                                  roster_questions=roster_questions)
     except AnalysisError as error:
         raise HTTPException(502, str(error)) from None
     except (ValueError, KeyError, TypeError) as error:
@@ -708,18 +830,19 @@ def extract_draft(body,teacher,db,*,selected_model=None,business_id=None,effort=
             422, str(error) if isinstance(error, ValueError) else "AI草稿需要重新核对"
         ) from None
     extraction = DailyExtraction(
+        id=extraction_id,
         class_id=body.class_id,
         teacher_id=teacher.id,
         day=body.day,
         original=body.text,
         result=output,
-        provenance={"provider": provider, "prompt_version": "miya-extract-2"},
+        provenance={"provider": provider, "prompt_version": "miya-daily-log-1.1"},
     )
     db.add(extraction)
     db.flush()
     audit(db, teacher, "daily_extracted", extraction.id)
     db.commit()
-    return {**output, "extraction_id": extraction.id}
+    return {**output, "extraction_id": extraction.id, "day": body.day}
 
 
 @router.post("/voice")
@@ -822,24 +945,34 @@ def apply_extraction(
     if not extraction or extraction.teacher_id != teacher.id:
         raise HTTPException(404)
     require_class(teacher, extraction.class_id)
+    if extraction.result.get('class_log') and extraction.result.get('questions'):
+        raise HTTPException(422, '请先补充草稿中待核对的问题，再采纳全班日志')
     daily.lock_class(db, extraction.class_id)
     records = {
         row["child_id"]: row
         for row in daily.records_for_day(db, extraction.class_id, extraction.day)
     }
     versions = body.get("versions", {})
+    snapshot_versions = extraction.result.get('versions')
+    if snapshot_versions is not None and snapshot_versions != {key: row['version'] for key, row in records.items()}:
+        raise HTTPException(409, '班级名册或记录已更新，请重新整理草稿')
     for item in extraction.result["updates"]:
         record = records.get(item["child_id"])
         if not record or versions.get(item["child_id"]) != record["version"]:
             raise HTTPException(409, "记录已有变更，请刷新并重新核对草稿")
-        fields = copy.deepcopy(record["fields"])
-        deep_merge(fields, item["fields"])
+        fields = daily.merge_observed_fields(copy.deepcopy(record["fields"]), item["fields"])
+        attendance = item["attendance"] or record["attendance"]
+        measurements = {**record["measurements"], **item["measurements"]}
+        notes = item["notes"] or record["notes"]
+        if (snapshot_versions is not None and attendance == record['attendance'] and fields == record['fields']
+                and measurements == record['measurements'] and notes == record['notes']):
+            continue
         row = RecordInput(
             version=record["version"],
-            attendance=item["attendance"] or record["attendance"],
+            attendance=attendance,
             fields=fields,
-            measurements={**record["measurements"], **item["measurements"]},
-            notes=item["notes"] or record["notes"],
+            measurements=measurements,
+            notes=notes,
         )
         daily.save_record(
             db, teacher, db.get(Child, item["child_id"]), extraction.day, row

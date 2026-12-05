@@ -377,7 +377,8 @@ def prompt_diff(before, after):
 
 def effective_prompt(db, class_id, spec):
     row = db.query(SkillConfig).filter_by(class_id=class_id, skill_id=spec['id']).first()
-    return row, ((row.prompt_text or '').strip() if row else '') or spec['prompt_text']
+    default_md = skills_center.load_skill_markdown(spec)
+    return row, ((row.prompt_text or '').strip() if row else '') or default_md
 
 
 def record_prompt_revision(db, teacher, class_id, skill_id, before, after, *, source, proposal_id='', note=''):
@@ -413,7 +414,8 @@ def set_prompt(db, teacher, class_id, spec, row, text):
         db.add(row)
     row.prompt_text = text
     row.updated_at = now()
-    override = text if text != spec['prompt_text'] else ''
+    default_md = skills_center.load_skill_markdown(spec)
+    override = text if text.strip() != default_md else ''
     skills_center._sync_skill_to_legacy_agents(db, class_id, teacher.id, spec, override)
 
 
@@ -456,9 +458,9 @@ def generate_draft(db, body, run_id, skill_view, items):
             }, ensure_ascii=False)},
         ]
         with scope(
-            body.class_id, run_id, skill_view['id'], f'傍晚自省 · {skill_view["name"]}',
+            body.class_id, run_id, skill_view['id'], f'梦笔 · {skill_view["name"]}',
             thread_key=f'reflect:{body.class_id}:{day_str}', thread_category='reflection',
-            thread_title=f'【傍晚自省 · {day_str[5:]} 提示词复盘】',
+            thread_title=f'【梦笔 · {day_str[5:]} 提示词复盘】',
         ):
             result = ai.chat(settings().text_model, messages, schema=ReflectionDraft.model_json_schema())
         if not isinstance(result, dict):
@@ -520,9 +522,9 @@ def notify_class_teachers_dingtalk(db, teacher, proposals):
         except (dingtalk_bridge.BridgeError, OSError, KeyError, TypeError):
             profile = ''
     if profile:
-        title = '氧气教室 · 傍晚自省待审批'
+        title = '氧气教室 · 梦笔待审批'
         names = '、'.join(skills_center.SKILL_BY_ID[p.skill_id]['name'] for p in proposals)
-        markdown = f'### {title}\n\n本次复盘有 **{len(proposals)} 条**提示词提案待审核。\n\n涉及岗位：{names}。\n\n请在工作台打开「智能体中枢 → 进化审批」查看。'
+        markdown = f'### {title}\n\n本次复盘有 **{len(proposals)} 条**提示词提案待审核。\n\n涉及岗位：{names}。\n\n请在工作台打开「智能体中枢 → 梦笔提案」查看。'
         for person in remaining:
             target = person.ding_user_id.strip()
             flag = '--open-dingtalk-id' if '$:' in target or '=' in target else '--user'

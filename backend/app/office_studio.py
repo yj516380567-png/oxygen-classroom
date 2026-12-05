@@ -764,14 +764,16 @@ def custom_role_prompt_override(db: Session, class_id: str, role_id: str) -> str
 
 
 def effective_role_prompt(db: Session, class_id: str, role_id: str) -> str:
-    """Return full prompt for a role; for built-in structured roles preserve contract with override."""
-    override = custom_role_prompt_override(db, class_id, role_id)
+    """Return full prompt for a role: Layer 1 immutable contract + Layer 2/3 bound Skill & class override."""
+    from . import skills_center
+
+    override = skills_center.effective_skill_override_for_role(db, class_id, role_id)
     if role_id in BUILTIN_MAP:
         base = builtin_role_prompt(role_id)
         if override:
             return (
                 f'{base}\n\n'
-                f'【本班教师自定义补充要求（须在保持上述专业规范、证据依据与输出格式的前提下优先遵循）】：\n'
+                f'【绑定 Skill 与本班教研规范（须在保持上述专业规范、证据依据与输出格式的前提下遵循）】：\n'
                 f'{override}'
             )
         return base

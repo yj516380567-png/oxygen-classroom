@@ -1,6 +1,6 @@
-# 见芽 OPC · 一人教室（教师工作台）— 研发交接指南
+# 氧气教室研发交接指南
 
-本项目为面向幼儿园全园通用的 **「见芽 OPC · ONE PERSON CLASS · 一人教室」** AI 教师工作台（前后端分离：FastAPI + SQLite/PostgreSQL + React/TypeScript + Three.js 3D 实景教室）。
+**氧气教室**是面向幼儿园教师的 AI 工作台。后端使用 FastAPI 和 SQLite/PostgreSQL，前端使用 React、TypeScript 与 Three.js。
 
 > **隐私与安全红线**：本仓库仅包含源码与脱敏模板，**不包含**任何真实幼儿档案、照片视频、`.env`、`.runtime/` 数据目录及登录凭证。严禁将真实儿童 PII、密钥或 `.runtime/` 提交到 Git。
 

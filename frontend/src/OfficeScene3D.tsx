@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import * as T from "three";
-import { ArrowDown, ArrowUp, Minus, Pin, Plus, Trees, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Compass, Minus, Pin, Plus, Trees, Upload, X } from "lucide-react";
 import { playgroundRoutes, samplePlaygroundRoute, type PlaygroundRouteId } from "./officePlayground";
+import {
+  buildOrienteeringRig,
+  ORIENTEERING_STOPS,
+  ORIENTEERING_STOP_MAP,
+  orienteeringSlideY,
+  OrienteeringSoundEngine,
+  type OrienteeringStopId,
+} from "./officeOrienteering";
+import { OrienteeringHud, type OrienteeringLivePose, type OrienteeringRealMoment } from "./OrienteeringHud";
 import {
   archiveViewPosition,
   buildOfficeWorld,
@@ -49,6 +58,9 @@ export type CameraFocusTarget =
   | "outdoor"
   | `zone:${ClassroomZoneId}`;
 
+export type VrHeadOffset = { yaw: number; pitch: number };
+export type VrPoseSample = { dYaw: number; dPitch: number };
+
 type Props = {
   classId?: string;
   roles: OfficeRole[];
@@ -82,6 +94,13 @@ type Props = {
   snapshot: SceneSnapshot;
   onSpaceSelect: (object: SpaceObject) => void;
   onDropFiles?: (files: File[]) => void;
+  vrTour?: boolean;
+  vrHeadOffsetRef?: React.MutableRefObject<VrHeadOffset>;
+  onVrPose?: (pose: VrPoseSample) => void;
+  orienteeringActive?: boolean;
+  orienteeringChildName?: string;
+  orienteeringRealMoment?: OrienteeringRealMoment | null;
+  onOrienteeringChange?: (active: boolean) => void;
 };
 
 type View = "diorama" | "first" | "overview" | "roam";
@@ -108,6 +127,17 @@ type PlaygroundCommand = PlaygroundRouteId | "forward" | "backward" | "exit";
 type PlaygroundHud = { outdoor: boolean; ready: boolean; status: string; active: boolean };
 const emptyPlaygroundHud: PlaygroundHud = { outdoor: false, ready: false, status: "", active: false };
 
+type OriCommand =
+  | { type: "start" }
+  | { type: "exit" }
+  | { type: "goto"; stopId: OrienteeringStopId; forceAdult?: boolean }
+  | { type: "height"; mode: "child" | "adult" }
+  | { type: "look"; yaw?: number; pitch?: number }
+  | { type: "punch"; stopId: OrienteeringStopId }
+  | { type: "ball" }
+  | { type: "slide" }
+  | { type: "stars" };
+
 function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 }
@@ -123,6 +153,23 @@ export default function OfficeScene3D(props: Props) {
   const [playgroundHud, setPlaygroundHud] = useState<PlaygroundHud>(emptyPlaygroundHud);
   const playRequest = useRef<PlaygroundCommand | null>(null);
 
+  // 4D Sensory Orienteering state (supports both standalone button & Parent Tour external control)
+  const [localOriActive, setLocalOriActive] = useState(false);
+  const oriActive = props.orienteeringActive ?? localOriActive;
+  const [oriStop, setOriStop] = useState<OrienteeringStopId>("indoor_gate");
+  const [oriVisited, setOriVisited] = useState<OrienteeringStopId[]>([]);
+  const [oriHeightMode, setOriHeightMode] = useState<"child" | "adult">("child");
+  const [oriMuted, setOriMuted] = useState(false);
+  const [oriBallCount, setOriBallCount] = useState(0);
+  const [oriSliding, setOriSliding] = useState(false);
+  const [oriJournalOpen, setOriJournalOpen] = useState(false);
+  const [oriStarLit, setOriStarLit] = useState(false);
+  const [oriPose, setOriPose] = useState<OrienteeringLivePose>({ x: -3.22, y: 0.88, z: 4.72, yaw: Math.PI - 0.56, pitch: -0.1 });
+  const [oriTrail, setOriTrail] = useState<[number, number][]>([]);
+  const oriQueue = useRef<OriCommand[]>([]);
+  const oriSoundRef = useRef<OrienteeringSoundEngine | null>(null);
+  const oriActivePrev = useRef(false);
+
   const viewport = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
   const fit = useRef<HTMLDivElement>(null);
@@ -130,12 +177,36 @@ export default function OfficeScene3D(props: Props) {
   const labels = useRef<Record<string, HTMLButtonElement | null>>({});
   const thoughtEls = useRef<Record<string, HTMLDivElement | null>>({});
   const zoneLabels = useRef<Record<string, HTMLDivElement | null>>({});
-  const latest = useRef({ ...props, view, introActive, thoughtTick });
+  const latest = useRef({ ...props, view, introActive, thoughtTick, oriActive, oriStop, oriVisited, oriHeightMode });
   const { roles, blocked, connected, pending, lighting, onSelect } = props;
 
   useEffect(() => {
-    latest.current = { ...props, view, introActive, thoughtTick };
-  }, [props, view, introActive, thoughtTick]);
+    latest.current = { ...props, view, introActive, thoughtTick, oriActive, oriStop, oriVisited, oriHeightMode };
+  }, [props, view, introActive, thoughtTick, oriActive, oriStop, oriVisited, oriHeightMode]);
+
+  // Sync external or local orienteering start/exit cleanly into the 3D scene loop
+  useEffect(() => {
+    if (oriActive && !oriActivePrev.current) {
+      setIntroActive(false);
+      setView("first");
+      setNearby("");
+      setOriStop("indoor_gate");
+      setOriVisited([]);
+      setOriHeightMode("child");
+      setOriBallCount(0);
+      setOriSliding(false);
+      setOriJournalOpen(false);
+      setOriStarLit(false);
+      setOriTrail([[-3.22, 4.72]]);
+      oriQueue.current.push({ type: "start" });
+      viewport.current?.focus({ preventScroll: true });
+    } else if (!oriActive && oriActivePrev.current) {
+      setOriJournalOpen(false);
+      setOriSliding(false);
+      oriQueue.current.push({ type: "exit" });
+    }
+    oriActivePrev.current = oriActive;
+  }, [oriActive]);
 
   // Gently rotate which 2 buddies show a live thought bubble every 6.5s so the classroom feels alive without clutter
   useEffect(() => {
@@ -261,14 +332,21 @@ export default function OfficeScene3D(props: Props) {
 
     let yaw = entryPosition.yaw;
     let pitch = -0.02;
+    let vrAnchorYaw = entryPosition.yaw;
+    let vrAnchorPitch = -0.02;
+    let vrSmoothYaw = 0;
+    let vrSmoothPitch = 0;
+    let wasVrTour = false;
     const lookDirection = new T.Vector3();
     const lookPoint = new T.Vector3();
 
-    const faceCamera = () => {
+    const faceCamera = (yawOffset = 0, pitchOffset = 0) => {
+      const y = yaw + yawOffset;
+      const p = T.MathUtils.clamp(pitch + pitchOffset, -0.58, 0.58);
       lookDirection.set(
-        Math.sin(yaw) * Math.cos(pitch),
-        Math.sin(pitch),
-        -Math.cos(yaw) * Math.cos(pitch),
+        Math.sin(y) * Math.cos(p),
+        Math.sin(p),
+        -Math.cos(y) * Math.cos(p),
       );
       eye.lookAt(lookPoint.copy(eye.position).add(lookDirection));
       eye.updateMatrixWorld();
@@ -353,6 +431,18 @@ export default function OfficeScene3D(props: Props) {
     let playRide: { id: PlaygroundRouteId; distance: number; goal: number | null } | null = null;
     let lastPlayHud = emptyPlaygroundHud;
     let playMessage = "";
+
+    // 4D Sensory Orienteering rig (Tripo3D flags, punch stations, animated finger-card, rolling ball, puddles)
+    const oriAbort = new AbortController();
+    const oriRig = buildOrienteeringRig(scene, oriAbort.signal);
+    const oriSound = new OrienteeringSoundEngine();
+    oriSound.muted = oriMuted;
+    oriSoundRef.current = oriSound;
+    let oriGlide: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
+    let oriSlideAnim: { elapsed: number; duration: number } | null = null;
+    let oriFloorY = 0;
+    let oriLastPoseSync = 0;
+    let oriAutoTriggeredStop = "";
 
     function syncPlaygroundHud() {
       const outdoor = latest.current.view === "first" && eye.position.z > 7.30;
@@ -987,6 +1077,7 @@ export default function OfficeScene3D(props: Props) {
         Boolean(draggingZone) ||
         Boolean(flyTransition) ||
         Boolean(cameraGlide) ||
+        Boolean(context.vrTour && !context.reduced) ||
         walkPath.length > 0 ||
         playRide?.goal != null ||
         Boolean(flying);
@@ -1163,6 +1254,8 @@ export default function OfficeScene3D(props: Props) {
           } else {
             cameraGlide = dest;
           }
+          vrAnchorYaw = dest.yaw;
+          vrAnchorPitch = dest.pitch;
         }
       }
 
@@ -1185,6 +1278,96 @@ export default function OfficeScene3D(props: Props) {
           }
         }
       }
+
+      // Process 4D Sensory Orienteering commands cleanly inside the 60fps loop
+      while (oriQueue.current.length) {
+        const cmd = oriQueue.current.shift()!;
+        if (cmd.type === "start") {
+          playApproach = null;
+          playRide = null;
+          walkPath = [];
+          cameraGlide = null;
+          flyTransition = null;
+          oriSlideAnim = null;
+          oriAutoTriggeredStop = "";
+          ceiling.visible = true;
+          cutawayWalls.visible = true;
+          cutawayDetails.visible = false;
+          outside.visible = true;
+          renderer.shadowMap.needsUpdate = true;
+          oriRig.clearBreadcrumbs();
+          oriRig.setActive(true);
+          const s0 = ORIENTEERING_STOP_MAP.indoor_gate;
+          oriFloorY = s0.cameraPos[1];
+          eye.position.set(s0.cameraPos[0], s0.cameraPos[1] + s0.childEye, s0.cameraPos[2]);
+          yaw = s0.cameraYaw;
+          pitch = s0.cameraPitch;
+          oriGlide = null;
+          oriRig.addBreadcrumb(s0.cameraPos[0], s0.cameraPos[1], s0.cameraPos[2]);
+          faceCamera();
+        } else if (cmd.type === "exit") {
+          oriRig.setActive(false);
+          oriGlide = null;
+          oriSlideAnim = null;
+          oriFloorY = 0;
+        } else if (cmd.type === "goto") {
+          const st = ORIENTEERING_STOP_MAP[cmd.stopId];
+          playApproach = null;
+          playRide = null;
+          walkPath = [];
+          cameraGlide = null;
+          oriSlideAnim = null;
+          oriAutoTriggeredStop = "";
+          oriFloorY = st.cameraPos[1];
+          const useAdult = cmd.forceAdult ?? (context.oriHeightMode === "adult");
+          const targetY = st.cameraPos[1] + (useAdult ? st.adultEye : st.childEye);
+          oriGlide = {
+            x: st.cameraPos[0],
+            y: targetY,
+            z: st.cameraPos[2],
+            yaw: st.cameraYaw,
+            pitch: st.cameraPitch,
+          };
+          oriRig.addBreadcrumb(st.cameraPos[0], st.cameraPos[1], st.cameraPos[2]);
+        } else if (cmd.type === "height") {
+          const st = ORIENTEERING_STOP_MAP[context.oriStop];
+          const nextEye = cmd.mode === "child" ? st.childEye : st.adultEye;
+          oriGlide = {
+            x: oriGlide ? oriGlide.x : eye.position.x,
+            y: oriFloorY + nextEye,
+            z: oriGlide ? oriGlide.z : eye.position.z,
+            yaw: oriGlide ? oriGlide.yaw : yaw,
+            pitch: st.id === "green_mound" ? (cmd.mode === "child" ? -0.12 : -0.32) : (oriGlide ? oriGlide.pitch : pitch),
+          };
+          if (st.id === "green_mound" && cmd.mode === "child") {
+            oriSound.playReveal();
+          }
+        } else if (cmd.type === "look") {
+          oriGlide = {
+            x: eye.position.x,
+            y: eye.position.y,
+            z: eye.position.z,
+            yaw: cmd.yaw ?? yaw,
+            pitch: cmd.pitch ?? pitch,
+          };
+          oriSound.playReveal();
+        } else if (cmd.type === "punch") {
+          const st = ORIENTEERING_STOP_MAP[cmd.stopId];
+          oriRig.triggerFingerTap(eye, new T.Vector3(...st.beaconPos));
+          oriSound.playPunch(context.oriVisited.length >= ORIENTEERING_STOPS.length - 1);
+        } else if (cmd.type === "ball") {
+          oriRig.launchWoodBall();
+          oriSound.playWoodBall();
+        } else if (cmd.type === "slide") {
+          oriGlide = null;
+          oriSlideAnim = { elapsed: 0, duration: 1.48 };
+          oriSound.playSlideWhoosh();
+        } else if (cmd.type === "stars") {
+          oriRig.triggerCelebrateStars();
+          oriSound.playPunch(true);
+        }
+      }
+      oriRig.setProgress(context.oriStop, new Set(context.oriVisited), context.oriHeightMode === "child");
       syncPlaygroundHud();
 
       // Active Diorama <-> First-Person cinematic swoop
@@ -1216,6 +1399,8 @@ export default function OfficeScene3D(props: Props) {
           if (finished.targetView === "first") {
             yaw = finished.targetYaw ?? entryPosition.yaw;
             pitch = finished.targetPitch ?? -0.02;
+            vrAnchorYaw = yaw;
+            vrAnchorPitch = pitch;
             eye.position.copy(finished.toPos);
             faceCamera();
             ceiling.visible = true;
@@ -1243,7 +1428,55 @@ export default function OfficeScene3D(props: Props) {
 
         if (first) {
           const turn = Number(pressed.has("r")) - Number(pressed.has("q"));
-          if (updatePlaygroundRoute(delta, z, mayWalk)) {
+          if (context.oriActive && oriSlideAnim) {
+            // Gravity-accelerated first-person purple slide descent!
+            oriSlideAnim.elapsed += delta;
+            const u = T.MathUtils.clamp(oriSlideAnim.elapsed / oriSlideAnim.duration, 0, 1);
+            const t = Math.pow(u, 1.72);
+            const sz = T.MathUtils.lerp(12.10, 10.12, t);
+            const sy = u < 0.88 ? orienteeringSlideY(Math.min(1, t / 0.88)) : 0.02 + Math.sin(((u - 0.88) / 0.12) * Math.PI) * 0.04;
+            const slideEye = T.MathUtils.lerp(0.56, 0.42, u);
+            eye.position.set(-2.02, sy + slideEye, sz);
+            oriFloorY = sy;
+            yaw = 0;
+            pitch = T.MathUtils.lerp(-0.36, -0.10, u);
+            faceCamera();
+            if (u >= 1) {
+              oriSlideAnim = null;
+              oriFloorY = 0;
+              oriRig.addBreadcrumb(-2.02, 0, 10.05);
+              oriRig.triggerFingerTap(eye, new T.Vector3(-2.02, 0.55, 10.6));
+              oriSound.playPunch(false);
+              // Gentle turn back toward the slide to admire the height just conquered!
+              oriGlide = { x: -2.02, y: 0.84, z: 9.85, yaw: Math.PI, pitch: 0.02 };
+              setOriSliding(false);
+              setOriVisited((cur) => (cur.includes("purple_slide") ? cur : [...cur, "purple_slide"]));
+              setOriTrail((cur) => [...cur.slice(-36), [-2.02, 10.05]]);
+            }
+          } else if (context.oriActive && oriGlide) {
+            if (x || z || turn || pointer?.dragged) {
+              oriGlide = null;
+            } else {
+              const k = 1 - Math.exp(-(context.reduced ? 30 : 5.8) * delta);
+              eye.position.x += (oriGlide.x - eye.position.x) * k;
+              eye.position.y += (oriGlide.y - eye.position.y) * k;
+              eye.position.z += (oriGlide.z - eye.position.z) * k;
+              const dyaw = Math.atan2(Math.sin(oriGlide.yaw - yaw), Math.cos(oriGlide.yaw - yaw));
+              yaw += dyaw * k;
+              pitch += (oriGlide.pitch - pitch) * k;
+              if (
+                Math.hypot(oriGlide.x - eye.position.x, oriGlide.y - eye.position.y, oriGlide.z - eye.position.z) < 0.02 &&
+                Math.abs(dyaw) < 0.012 &&
+                Math.abs(oriGlide.pitch - pitch) < 0.012
+              ) {
+                eye.position.set(oriGlide.x, oriGlide.y, oriGlide.z);
+                yaw = oriGlide.yaw;
+                pitch = oriGlide.pitch;
+                oriGlide = null;
+              }
+            }
+            faceCamera();
+          } else if (updatePlaygroundRoute(delta, z, mayWalk)) {
             yaw += turn * delta * 1.35;
             faceCamera();
           } else {
@@ -1252,7 +1485,7 @@ export default function OfficeScene3D(props: Props) {
               if (x || z || turn) walkPath = [];
             }
             if (cameraGlide) {
-              const k = 1 - Math.exp(-8.5 * delta);
+              const k = 1 - Math.exp(-(context.vrTour ? 4.4 : 8.5) * delta);
               eye.position.x += (cameraGlide.x - eye.position.x) * k;
               eye.position.z += (cameraGlide.z - eye.position.z) * k;
               const dyaw = Math.atan2(Math.sin(cameraGlide.yaw - yaw), Math.cos(cameraGlide.yaw - yaw));
@@ -1290,8 +1523,15 @@ export default function OfficeScene3D(props: Props) {
             yaw += turn * delta * 1.35;
             right.set(Math.cos(yaw), 0, Math.sin(yaw));
             forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
-            if (x || z) move(eye.position, 2.75 * delta, x, z);
-            const targetEye = playApproach ? 0.87 : eyeHeight;
+            if (x || z) {
+              move(eye.position, 2.75 * delta, x, z);
+              if (context.oriActive) oriFloorY = 0;
+            }
+            const oriTargetY = (() => {
+              const st = ORIENTEERING_STOP_MAP[context.oriStop];
+              return oriFloorY + (context.oriHeightMode === "child" ? st.childEye : st.adultEye);
+            })();
+            const targetEye = context.oriActive ? oriTargetY : playApproach ? 0.87 : eyeHeight;
             eye.position.y += (targetEye - eye.position.y) * Math.min(1, delta * 8.5);
             if (playApproach && !walkPath.length) {
               const start = samplePlaygroundRoute(playApproach, 0);
@@ -1300,7 +1540,55 @@ export default function OfficeScene3D(props: Props) {
               yaw = start.yaw;
               pitch = start.pitch;
             }
-            faceCamera();
+            if (context.oriActive) {
+              oriRig.addBreadcrumb(eye.position.x, oriFloorY, eye.position.z);
+              // Interactive gaze auto-discovery on Stop 3 (look up at dome sky) & Stop 5 (gaze back at classroom tree!)
+              if (context.oriStop === "purple_pod" && pitch > 0.24 && !context.oriVisited.includes("purple_pod") && oriAutoTriggeredStop !== "purple_pod") {
+                oriAutoTriggeredStop = "purple_pod";
+                oriRig.triggerFingerTap(eye, new T.Vector3(...ORIENTEERING_STOP_MAP.purple_pod.beaconPos));
+                oriSound.playPunch(false);
+                setOriVisited((cur) => (cur.includes("purple_pod") ? cur : [...cur, "purple_pod"]));
+              } else if (
+                context.oriStop === "ivory_window" &&
+                Math.abs(Math.atan2(Math.sin(yaw - (-0.32)), Math.cos(yaw - (-0.32)))) < 0.36 &&
+                !context.oriVisited.includes("ivory_window") &&
+                oriAutoTriggeredStop !== "ivory_window"
+              ) {
+                oriAutoTriggeredStop = "ivory_window";
+                oriRig.triggerFingerTap(eye, new T.Vector3(...ORIENTEERING_STOP_MAP.ivory_window.beaconPos));
+                oriSound.playPunch(false);
+                setOriVisited((cur) => (cur.includes("ivory_window") ? cur : [...cur, "ivory_window"]));
+              }
+            }
+            if (context.vrTour && !wasVrTour) {
+              vrAnchorYaw = yaw;
+              vrAnchorPitch = pitch;
+              vrSmoothYaw = 0;
+              vrSmoothPitch = 0;
+            }
+            wasVrTour = Boolean(context.vrTour);
+            if (context.vrTour && !context.reduced) {
+              const targetHead = context.vrHeadOffsetRef?.current;
+              const goalYaw = targetHead ? T.MathUtils.clamp(targetHead.yaw, -0.52, 0.52) : 0;
+              const goalPitch = targetHead ? T.MathUtils.clamp(targetHead.pitch, -0.26, 0.26) : 0;
+              const kHead = 1 - Math.exp(-7.5 * delta);
+              vrSmoothYaw += (goalYaw - vrSmoothYaw) * kHead;
+              vrSmoothPitch += (goalPitch - vrSmoothPitch) * kHead;
+              const breathYaw = !cameraGlide && !pointer?.dragged ? Math.sin(now * 0.00052) * 0.011 : 0;
+              const breathPitch = !cameraGlide && !pointer?.dragged ? Math.cos(now * 0.0004) * 0.005 : 0;
+              faceCamera(vrSmoothYaw + breathYaw, vrSmoothPitch + breathPitch);
+              if (context.onVrPose) {
+                const dYaw = cameraGlide
+                  ? vrSmoothYaw
+                  : Math.atan2(Math.sin(yaw + vrSmoothYaw - vrAnchorYaw), Math.cos(yaw + vrSmoothYaw - vrAnchorYaw));
+                const dPitch = cameraGlide ? vrSmoothPitch : pitch + vrSmoothPitch - vrAnchorPitch;
+                context.onVrPose({ dYaw, dPitch });
+              }
+            } else {
+              vrSmoothYaw *= Math.max(0, 1 - delta * 8);
+              vrSmoothPitch *= Math.max(0, 1 - delta * 8);
+              faceCamera();
+            }
           }
         } else if (context.view === "diorama") {
           // Keep diorama camera calm & razor-steady (eliminates pointless 60Hz full-scene + DOM label re-rasterization!)
@@ -1465,7 +1753,7 @@ export default function OfficeScene3D(props: Props) {
           Boolean(context.roundtableParticipants?.includes(id));
         const isReviewPending = id === "review" && context.pending > 0;
         const isHighlight = activeRole || isReviewPending || hoveredSignId === id || closeTo === id;
-        const showHere = flyTransition || context.layoutEditMode
+        const showHere = flyTransition || context.layoutEditMode || context.oriActive
           ? false
           : lensOverlayActive
             ? id === "archives" || activeRole || hoveredSignId === id
@@ -1536,6 +1824,11 @@ export default function OfficeScene3D(props: Props) {
         }
       }
 
+      oriRig.update(delta, now * 0.001, cam, context.reduced);
+      if (context.oriActive && now - oriLastPoseSync > 100) {
+        oriLastPoseSync = now;
+        setOriPose({ x: eye.position.x, y: eye.position.y, z: eye.position.z, yaw, pitch });
+      }
       if (consumeShadowDirty()) {
         renderer.shadowMap.needsUpdate = true;
         lastShadowBake = now;
@@ -1560,6 +1853,10 @@ export default function OfficeScene3D(props: Props) {
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", blur);
       window.clearTimeout(loadPlaygroundTimer);
+      oriAbort.abort();
+      oriRig.dispose();
+      oriSound.dispose();
+      oriSoundRef.current = null;
       world.dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -1608,6 +1905,74 @@ export default function OfficeScene3D(props: Props) {
     viewport.current?.focus({ preventScroll: true });
   }
 
+  function setOriActiveUnified(next: boolean) {
+    if (props.onOrienteeringChange) props.onOrienteeringChange(next);
+    if (props.orienteeringActive === undefined) setLocalOriActive(next);
+  }
+
+  function gotoOriStop(stopId: OrienteeringStopId) {
+    const st = ORIENTEERING_STOP_MAP[stopId];
+    const startAdult = stopId === "green_mound" && !oriVisited.includes("green_mound");
+    setOriStop(stopId);
+    setOriHeightMode(startAdult ? "adult" : "child");
+    setOriSliding(false);
+    setOriTrail((cur) => [...cur.slice(-36), [st.cameraPos[0], st.cameraPos[2]]]);
+    oriQueue.current.push({ type: "goto", stopId, forceAdult: startAdult });
+  }
+
+  function handleOriPrimary() {
+    const st = ORIENTEERING_STOP_MAP[oriStop];
+    const idx = ORIENTEERING_STOPS.findIndex((s) => s.id === oriStop);
+    const alreadyDone = oriVisited.includes(oriStop);
+
+    if (alreadyDone) {
+      if (idx < ORIENTEERING_STOPS.length - 1) {
+        gotoOriStop(ORIENTEERING_STOPS[idx + 1].id);
+      } else {
+        setOriJournalOpen(true);
+      }
+      return;
+    }
+
+    if (st.mechanic === "slide_experiment") {
+      setOriSliding(true);
+      oriQueue.current.push({ type: "slide" });
+      return;
+    }
+    if (st.mechanic === "look_up_sky") {
+      oriQueue.current.push({ type: "look", pitch: st.targetPitch ?? 0.34 });
+    } else if (st.mechanic === "gaze_classroom") {
+      oriQueue.current.push({ type: "look", yaw: st.targetYaw ?? -0.32, pitch: -0.06 });
+    }
+    oriQueue.current.push({ type: "punch", stopId: oriStop });
+    const nextVisited = [...oriVisited, oriStop];
+    setOriVisited(nextVisited);
+
+    if (oriStop === "indoor_gate") {
+      // Brief joyful pause to see the finger-card tap, then smoothly guide out to outdoor Stop 2!
+      window.setTimeout(() => {
+        if (latest.current.oriActive && latest.current.oriStop === "indoor_gate") {
+          gotoOriStop("green_mound");
+        }
+      }, 920);
+    } else if (oriStop === "leaf_canopy") {
+      oriQueue.current.push({ type: "stars" });
+      window.setTimeout(() => {
+        if (latest.current.oriActive) setOriJournalOpen(true);
+      }, 950);
+    }
+  }
+
+  function handleOriSecondary() {
+    if (oriStop === "purple_slide") {
+      setOriBallCount((c) => c + 1);
+      oriQueue.current.push({ type: "ball" });
+    } else {
+      setOriHeightMode("child");
+      oriQueue.current.push({ type: "height", mode: "child" });
+    }
+  }
+
   function handleDrop(event: React.DragEvent) {
     event.preventDefault();
     setDragOver(false);
@@ -1638,7 +2003,7 @@ export default function OfficeScene3D(props: Props) {
     >
       <div className="office-3d-viewport" ref={fit}>
         <div className="office-3d-renderer" ref={mount} />
-        <div className="office-3d-signs">
+        <div className="office-3d-signs" style={props.vrTour || oriActive ? { opacity: 0, pointerEvents: "none" } : undefined}>
           {roles
             .filter((role) => !stations[role.id] || CORE_FOUR_BUDDY_IDS.has(role.id))
             .map((role) => (
@@ -1765,10 +2130,13 @@ export default function OfficeScene3D(props: Props) {
             );
           })}
         </div>
-        {!blocked && !props.layoutEditMode && !props.placingPin && (view === "first" || view === "diorama") && (
+        {!blocked && !props.vrTour && !oriActive && !props.layoutEditMode && !props.placingPin && (view === "first" || view === "diorama") && (
           <div className="office-playground-controls" role="group" aria-label="户外玩具">
             {!playgroundHud.outdoor ? (
-              <button type="button" onClick={() => seePlace("outdoor")}><Trees size={15} /> 去户外</button>
+              <>
+                <button type="button" onClick={() => seePlace("outdoor")}><Trees size={15} /> 去户外</button>
+                <button type="button" onClick={() => setOriActiveUnified(true)}><Compass size={15} /> 指领微定向</button>
+              </>
             ) : playgroundHud.active ? (
               <>
                 <span role="status">{playgroundHud.status}</span>
@@ -1781,6 +2149,9 @@ export default function OfficeScene3D(props: Props) {
             ) : (
               <>
                 {playgroundHud.status && <span role="status">{playgroundHud.status}</span>}
+                <button type="button" disabled={!playgroundHud.ready} onClick={() => setOriActiveUnified(true)}>
+                  <Compass size={15} /> 指领微定向（6站）
+                </button>
                 <button type="button" disabled={!playgroundHud.ready} onClick={() => commandPlayground("course")}>
                   <Trees size={15} /> {playgroundHud.ready ? "钻进爬筒" : "正在加载玩具"}
                 </button>
@@ -1789,7 +2160,43 @@ export default function OfficeScene3D(props: Props) {
             )}
           </div>
         )}
-        {view === "first" && nearby && !blocked && !playgroundHud.outdoor && (
+        <OrienteeringHud
+          active={oriActive}
+          childName={props.orienteeringChildName}
+          currentStopId={oriStop}
+          visited={oriVisited}
+          heightMode={oriHeightMode}
+          muted={oriMuted}
+          ballCount={oriBallCount}
+          sliding={oriSliding}
+          journalOpen={oriJournalOpen}
+          starLit={oriStarLit}
+          livePose={oriPose}
+          pathTrail={oriTrail}
+          realMoment={props.orienteeringRealMoment}
+          onSelectStop={gotoOriStop}
+          onPrimaryAction={handleOriPrimary}
+          onSecondaryAction={handleOriSecondary}
+          onToggleHeight={(mode) => {
+            setOriHeightMode(mode);
+            oriQueue.current.push({ type: "height", mode });
+          }}
+          onToggleMute={() => {
+            setOriMuted((prev) => {
+              const next = !prev;
+              if (oriSoundRef.current) oriSoundRef.current.muted = next;
+              return next;
+            });
+          }}
+          onOpenJournal={() => setOriJournalOpen(true)}
+          onCloseJournal={() => setOriJournalOpen(false)}
+          onLightStar={() => {
+            setOriStarLit(true);
+            oriQueue.current.push({ type: "stars" });
+          }}
+          onExit={() => setOriActiveUnified(false)}
+        />
+        {view === "first" && nearby && !blocked && !props.vrTour && !oriActive && !playgroundHud.outdoor && (
           <button className="office-nearby-action" onClick={() => selectNearby(nearby)}>
             <kbd>E</kbd> {stationName(nearby, roles)}
           </button>

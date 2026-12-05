@@ -57,10 +57,10 @@ CATALOG: dict[str, dict] = {
         "filename": "prop-ceiling-fan.glb",
         "face_limit": 18000,
         "prompt": (
-            "One ceiling-mounted Nordic kindergarten fan, shown upright as it hangs, with mounting canopy at top "
-            "and a small flat round ivory opal light at bottom. Exactly three slender gently curved pale oak blades "
-            "in a horizontal plane, muted sage-green compact matte motor and short simple stem. Blade span 1.7m, "
-            "height 0.42m, distinct high-quality PBR wood grain and smooth product finish. Isolated fan only, "
+            "One ceiling-mounted kindergarten fan lamp, upright, with a flush dark moss-green ceiling cup, "
+            "short stem, compact rounded motor and smooth warm opal dome on the underside. Exactly five thin "
+            "rounded curved paddles in one horizontal plane, three pale honey wood and two muted sage green. "
+            "Blade span 1.35m, mounted height 0.58m. Clean matte finish. Isolated fan only, "
             "no ceiling, wall, platform, lettering or wires."
         ),
     },

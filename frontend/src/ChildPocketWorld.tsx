@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
   Blocks,
-  Camera,
-  Check,
   CheckCircle2,
   ChevronRight,
   Compass,
-  Copy,
-  Edit3,
   Heart,
   Image as ImageIcon,
   Leaf,
@@ -27,12 +22,11 @@ import {
 import { type Child, type Observation } from "./api";
 import { ChildGrowthMeeting } from "./ChildGrowthMeeting";
 import { FamilyTalkCard } from "./FamilyTalkCard";
+import { GrowthBookPrintView } from "./GrowthBookPrintView";
 import {
   buildGrowthBookModel,
-  loadBookParentEcho,
-  loadBookParentPhoto,
-  saveBookParentEcho,
-  saveBookParentPhoto,
+  type BookEdition,
+  type BookImageOrigin,
   type BookMoment,
   type GalleryArtifact,
   type TerritoryId,
@@ -41,11 +35,13 @@ import "./growth-book.css";
 
 type Props = {
   child: Child;
+  book: BookEdition;
+  actions?: React.ReactNode;
   observations: Observation[];
   reduced: boolean;
+  initialPrintMode?: boolean;
   onClose: () => void;
-  onOpenObservation: (obsId: string) => void;
-  onOpenArchive: (childId: string) => void;
+  onOpenObservation?: (obsId: string) => void;
   notice: (msg: string, error?: boolean) => void;
 };
 
@@ -61,63 +57,35 @@ const TERRITORY_ICON: Record<TerritoryId, typeof Leaf> = {
 
 const TERRITORY_ORDER: TerritoryId[] = ["nature", "blocks", "creative", "social"];
 
-async function resizePhotoToDataUrl(file: File, maxDim = 640): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("读取图片失败"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("无法解析该图片"));
-      img.onload = () => {
-        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * ratio));
-        const h = Math.max(1, Math.round(img.height * ratio));
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("浏览器不支持图片压缩"));
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/jpeg", 0.84));
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
-  });
+function BookPhoto({ src, className, origin, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { origin?: BookImageOrigin }) {
+  if (!src) return <span className={`gb-photo-empty ${className || ""}`} role="img" aria-label="暂无配图"><ImageIcon size={21} /></span>;
+  const image = <img src={src} className={className} {...props} />;
+  return origin === "illustration" ? <span className="gb-generated-photo">{image}<span className="gb-image-origin">AI 情境插图</span></span> : image;
 }
 
 export default function ChildPocketWorld({
   child,
+  book,
+  actions,
   observations,
   reduced,
+  initialPrintMode = false,
   onClose,
   onOpenObservation,
-  onOpenArchive,
   notice,
 }: Props) {
   const consented = child.consent && !child.withdrawn;
-  const model = useMemo(() => buildGrowthBookModel(child, observations), [child, observations]);
+  const model = useMemo(() => buildGrowthBookModel(child, book, observations), [child, book, observations]);
 
   const [view, setView] = useState<BookView>("magazine");
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(initialPrintMode);
   const [selectedMomentId, setSelectedMomentId] = useState<string>(
     () => model.moments[model.moments.length - 1]?.id ?? "",
   );
-  const [activeTerritory, setActiveTerritory] = useState<TerritoryId>("nature");
+  const [activeTerritory, setActiveTerritory] = useState<TerritoryId>(model.magazine.featuredTerritories[0] || "nature");
   const [mapSubTab, setMapSubTab] = useState<MapSubTab>("stories");
   const [galleryFilter, setGalleryFilter] = useState<TerritoryId | "all">("all");
   const [meetingOpen, setMeetingOpen] = useState(false);
-  const [copiedShare, setCopiedShare] = useState(false);
-
-  // Interactive Parent Echo (saved persistently in localStorage per child)
-  const [parentEcho, setParentEcho] = useState(() =>
-    loadBookParentEcho(child.id, model.magazine.defaultParentEcho),
-  );
-  const [parentPhoto, setParentPhoto] = useState(() =>
-    loadBookParentPhoto(child.id, model.magazine.parentEchoPhoto),
-  );
-  const [editingEcho, setEditingEcho] = useState(false);
-  const [echoDraft, setEchoDraft] = useState(parentEcho);
-  const echoFileInput = useRef<HTMLInputElement>(null);
 
   // Interactive Before/After comparison curtain slider in Growth River
   const [curtainOpen, setCurtainOpen] = useState(false);
@@ -141,6 +109,7 @@ export default function ChildPocketWorld({
     date: string;
     territoryName: string;
     photo: string;
+    photoOrigin?: BookImageOrigin;
     quote: string;
     teacherNote: string;
     discovery?: string;
@@ -152,32 +121,28 @@ export default function ChildPocketWorld({
   // Reset per-child state cleanly when switching children
   useEffect(() => {
     setSelectedMomentId(model.moments[model.moments.length - 1]?.id ?? "");
-    setActiveTerritory("nature");
+    setActiveTerritory(model.magazine.featuredTerritories[0] || "nature");
     setMapSubTab("stories");
     setGalleryFilter("all");
-    const loadedEcho = loadBookParentEcho(child.id, model.magazine.defaultParentEcho);
-    setParentEcho(loadedEcho);
-    setEchoDraft(loadedEcho);
-    setParentPhoto(loadBookParentPhoto(child.id, model.magazine.parentEchoPhoto));
-    setEditingEcho(false);
     setLightbox(null);
     setCurtainOpen(false);
   }, [child.id, model]);
 
-  // Escape closes lightbox -> curtain -> meeting -> whole book cleanly
+  // Escape closes print preview -> lightbox -> curtain -> meeting -> whole book cleanly
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (meetingOpen) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (lightbox) setLightbox(null);
+      if (printPreviewOpen) setPrintPreviewOpen(false);
+      else if (lightbox) setLightbox(null);
       else if (curtainOpen) setCurtainOpen(false);
       else onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, meetingOpen, lightbox, curtainOpen]);
+  }, [onClose, meetingOpen, printPreviewOpen, lightbox, curtainOpen]);
 
   const activeMoment =
     model.moments.find((m) => m.id === selectedMomentId) ||
@@ -208,6 +173,7 @@ export default function ChildPocketWorld({
       date: m.shortDate,
       territoryName: model.territories[m.territory].name,
       photo: m.photo,
+      photoOrigin: m.photoOrigin,
       quote: m.quote,
       teacherNote: m.teacherNote,
       discovery: m.discovery,
@@ -226,53 +192,11 @@ export default function ChildPocketWorld({
       date: art.date,
       territoryName: art.territoryName,
       photo: art.photo,
+      photoOrigin: art.photoOrigin,
       quote: art.quote,
       teacherNote: art.caption,
       realObs: linked,
     });
-  }
-
-  async function handleCopyShare() {
-    const lines = [
-      `🌿【${model.magazine.issueLabel}】`,
-      `✨ ${model.magazine.title}`,
-      `${model.magazine.quote} —— ${child.name}`,
-      "",
-      `👀 老师的观察：${model.magazine.teacherObservation}`,
-      `🌱 那时候 vs 现在：${model.thenNow.thenText} → ${model.thenNow.nowText}`,
-      parentEcho.trim() ? `💛 家长的回应：${parentEcho.trim()}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    try {
-      await navigator.clipboard.writeText(lines);
-      setCopiedShare(true);
-      notice(`已复制「${child.name}的成长书」家长分享信`);
-      window.setTimeout(() => setCopiedShare(false), 2200);
-    } catch {
-      notice("当前浏览器不支持自动复制", true);
-    }
-  }
-
-  function handleSaveEcho() {
-    const trimmed = echoDraft.trim() || model.magazine.defaultParentEcho;
-    setParentEcho(trimmed);
-    setEchoDraft(trimmed);
-    saveBookParentEcho(child.id, trimmed);
-    setEditingEcho(false);
-    notice("家长的回应已珍藏进成长杂志");
-  }
-
-  async function handleUploadEchoPhoto(file?: File) {
-    if (!file) return;
-    try {
-      const dataUrl = await resizePhotoToDataUrl(file);
-      setParentPhoto(dataUrl);
-      saveBookParentPhoto(child.id, dataUrl);
-      notice("家庭回应照片已贴进成长杂志");
-    } catch (err) {
-      notice((err as Error).message || "上传照片失败", true);
-    }
   }
 
   function handleIslandMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -343,48 +267,19 @@ export default function ChildPocketWorld({
           )}
 
           <div className="gb-topbar-actions">
+            {actions}
             {consented && (
-              <>
-                <button
-                  type="button"
-                  className="gb-action-btn primary"
-                  onClick={() => setMeetingOpen(true)}
-                  title="邀请教室里的 伙伴围坐开展个体成长观察会"
-                >
-                  <Users size={14} /> <span>成长观察会</span>
-                </button>
-                <button
-                  type="button"
-                  className="gb-action-btn"
-                  onClick={handleCopyShare}
-                  title="复制家长阅读版分享信"
-                >
-                  {copiedShare ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copiedShare ? "已复制" : "分享信"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="gb-action-btn icon-only"
-                  onClick={() => window.print()}
-                  title="打印本页成长纪念页"
-                  aria-label="打印纪念页"
-                >
-                  <Printer size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="gb-action-btn icon-only"
-                  onClick={() => {
-                    onClose();
-                    onOpenArchive(child.id);
-                  }}
-                  title="切换到教师档案底稿"
-                  aria-label="教师档案底稿"
-                >
-                  <Archive size={15} />
-                </button>
-              </>
+              <button
+                type="button"
+                className="gb-action-btn"
+                title="按板块逐页打印或导出 PDF"
+                onClick={() => setPrintPreviewOpen(true)}
+              >
+                <Printer size={14} /> <span>分页打印</span>
+              </button>
             )}
+            {consented && onOpenObservation && <button type="button" className="gb-action-btn"
+              onClick={() => setMeetingOpen(true)}><Users size={14} /> <span>成长观察会</span></button>}
             <button
               type="button"
               className="gb-close-btn"
@@ -415,22 +310,19 @@ export default function ChildPocketWorld({
                 }}
               >
                 {/* Full-Bleed Atmospheric Magazine Cover with Parallax + Torn Paper Edge */}
-                <section className="gb-mag-hero">
-                  <div
+                <section className={`gb-mag-hero${model.magazine.heroPhoto ? "" : " gb-mag-hero--text"}`}>
+                  {model.magazine.heroPhoto && <div
                     className="gb-mag-hero-bg"
                     style={{
-                      backgroundImage: `url(${model.magazine.heroPhoto})`,
+                      backgroundImage: `url("${model.magazine.heroPhoto}")`,
                       transform: reduced ? undefined : `translate3d(0, ${heroScroll * 0.24}px, 0) scale(${1.02 + heroScroll * 0.0003})`,
                     }}
-                  />
-                  <div className="gb-mag-hero-veil" />
+                  />}
+                  {model.magazine.heroPhoto && <div className="gb-mag-hero-veil" />}
                   <div className="gb-mag-hero-copy">
                     <span className="gb-mag-issue">{model.magazine.issueLabel}</span>
+                    {model.magazine.heroPhotoOrigin === "illustration" && <span className="gb-cover-origin">AI 情境插图</span>}
                     <h1>{model.magazine.title}</h1>
-                    <blockquote className="gb-mag-quote">
-                      {model.magazine.quote}
-                      <cite>—— {child.name}</cite>
-                    </blockquote>
                     <div className="gb-mag-hero-ctas">
                       <button
                         type="button"
@@ -488,7 +380,7 @@ export default function ChildPocketWorld({
                             onClick={() => jumpToTerritory(tid)}
                           >
                             <div className="gb-interest-mini-img">
-                              <img src={t.photo} alt={t.name} loading="lazy" />
+                              <BookPhoto src={t.photo} origin={t.photoOrigin} alt={t.name} loading="lazy" />
                             </div>
                             <strong>{t.name}</strong>
                             <small>（{t.shortDesc}）</small>
@@ -515,7 +407,7 @@ export default function ChildPocketWorld({
                       }}
                     >
                       <div className="gb-mag-tn-head">
-                        <h3>那时候 vs 现在</h3>
+                        <h3>两段观察对照</h3>
                         <span>
                           拉帘细看变化 <ArrowUpRight size={13} />
                         </span>
@@ -559,81 +451,11 @@ export default function ChildPocketWorld({
                         </span>
                         <h3>老师的观察</h3>
                       </header>
-                      <p>“{model.magazine.teacherObservation}”</p>
-                    </article>
-
-                    <article className="gb-parent-echo-card">
-                      <div className="gb-parent-echo-main">
-                        <header>
-                          <span className="gb-note-icon warm">
-                            <Heart size={15} />
-                          </span>
-                          <h3>家长的回应</h3>
-                          <button
-                            type="button"
-                            className="gb-inline-edit-btn"
-                            onClick={() => {
-                              setEchoDraft(parentEcho);
-                              setEditingEcho((v) => !v);
-                            }}
-                          >
-                            <Edit3 size={12} /> {editingEcho ? "取消" : "写回应"}
-                          </button>
-                        </header>
-                        {editingEcho ? (
-                          <div className="gb-echo-editor">
-                            <textarea
-                              rows={3}
-                              value={echoDraft}
-                              onChange={(e) => setEchoDraft(e.target.value)}
-                              placeholder={`记录在家陪${child.name}聊天或玩耍时的温暖小延续……`}
-                            />
-                            <div className="gb-echo-editor-actions">
-                              <button
-                                type="button"
-                                className="gb-mini-btn"
-                                onClick={() => echoFileInput.current?.click()}
-                              >
-                                <Camera size={13} /> 换一张在家拍的照片
-                              </button>
-                              <button
-                                type="button"
-                                className="gb-mini-btn primary"
-                                onClick={handleSaveEcho}
-                              >
-                                <Check size={13} /> 珍藏回应
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <p className="gb-parent-echo-quote">“{parentEcho}”</p>
-                        )}
-                      </div>
-
-                      <figure
-                        className="gb-parent-polaroid"
-                        title="点击更换家长回音照片"
-                        onClick={() => echoFileInput.current?.click()}
-                      >
-                        <img src={parentPhoto} alt="家庭互动留影" loading="lazy" />
-                        <figcaption>
-                          <Camera size={11} /> 家的回音
-                        </figcaption>
-                      </figure>
-                      <input
-                        ref={echoFileInput}
-                        type="file"
-                        accept="image/*"
-                        hidden
-                        onChange={(e) => {
-                          void handleUploadEchoPhoto(e.target.files?.[0]);
-                          e.currentTarget.value = "";
-                        }}
-                      />
+                      <p>{model.magazine.teacherObservation}</p>
                     </article>
 
                     {/* If child has a real confirmed observation, surface instant bedtime talk card */}
-                    {model.primaryRealObs && (
+                    {onOpenObservation && model.primaryRealObs && (
                       <div className="gb-mag-real-talk">
                         <FamilyTalkCard
                           observation={model.primaryRealObs}
@@ -739,7 +561,7 @@ export default function ChildPocketWorld({
                           {moment.isReal && <span className="gb-real-pill">本班实录</span>}
                         </div>
                         <div className="gb-river-card-photo">
-                          <img src={moment.photo} alt={moment.title} loading="lazy" draggable={false} />
+                          <BookPhoto src={moment.photo} origin={moment.photoOrigin} alt={moment.title} loading="lazy" draggable={false} />
                           <button
                             type="button"
                             className="gb-photo-zoom"
@@ -754,7 +576,7 @@ export default function ChildPocketWorld({
                           </button>
                         </div>
                         <h4>{moment.title}</h4>
-                        <p>“{moment.quote}”</p>
+                        <p>{moment.quote}</p>
                       </article>
                     );
                   })}
@@ -763,23 +585,24 @@ export default function ChildPocketWorld({
                 {/* Bottom 3-Column Insight Strip (Then vs Now + Teacher Interpretation + Multi-Photo Evidence) */}
                 <section className="gb-river-bottom">
                   {/* Col 1: Then vs Now with Interactive Curtain Slider Toggle */}
-                  <div className="gb-river-panel gb-then-now-panel">
+                  {model.moments.length > 1 && <div className="gb-river-panel gb-then-now-panel">
                     <div className="gb-panel-head">
-                      <h3>那时候 vs 现在</h3>
+                      <h3>两段观察对照</h3>
                       <button
                         type="button"
                         className="gb-curtain-btn"
                         onClick={() => setCurtainOpen((v) => !v)}
                       >
-                        <SlidersHorizontal size={12} /> {curtainOpen ? "并排看" : "拉帘对比"}
+                        <SlidersHorizontal size={12} /> {curtainOpen ? "并排看" : "拉帘对照"}
                       </button>
                     </div>
 
                     {curtainOpen ? (
                       <div className="gb-curtain-stage">
                         <div className="gb-curtain-frame">
-                          <img
+                          <BookPhoto
                             src={model.thenNow.nowPhoto}
+                            origin={model.thenNow.nowPhotoOrigin}
                             alt={model.thenNow.nowLabel}
                             className="gb-curtain-img"
                           />
@@ -787,8 +610,9 @@ export default function ChildPocketWorld({
                             className="gb-curtain-overlay"
                             style={{ clipPath: `inset(0 ${100 - curtainPos}% 0 0)` }}
                           >
-                            <img
+                            <BookPhoto
                               src={model.thenNow.thenPhoto}
+                              origin={model.thenNow.thenPhotoOrigin}
                               alt={model.thenNow.thenLabel}
                               className="gb-curtain-img"
                             />
@@ -811,7 +635,7 @@ export default function ChildPocketWorld({
                     ) : (
                       <div className="gb-then-now-circles">
                         <div className="gb-tn-circle-item">
-                          <img src={model.thenNow.thenPhoto} alt="那时候" />
+                          <BookPhoto src={model.thenNow.thenPhoto} origin={model.thenNow.thenPhotoOrigin} alt="那时候" />
                           <strong>{model.thenNow.thenLabel}</strong>
                           <p>{model.thenNow.thenText}</p>
                         </div>
@@ -819,13 +643,13 @@ export default function ChildPocketWorld({
                           <ArrowRight size={18} />
                         </span>
                         <div className="gb-tn-circle-item">
-                          <img src={model.thenNow.nowPhoto} alt="现在" />
+                          <BookPhoto src={model.thenNow.nowPhoto} origin={model.thenNow.nowPhotoOrigin} alt="现在" />
                           <strong>{model.thenNow.nowLabel}</strong>
                           <p>{model.thenNow.nowText}</p>
                         </div>
                       </div>
                     )}
-                  </div>
+                  </div>}
 
                   {/* Col 2: Dynamic Teacher Interpretation for Selected Moment */}
                   <div className="gb-river-panel gb-interp-panel" key={activeMoment?.id}>
@@ -871,7 +695,7 @@ export default function ChildPocketWorld({
                     >
                       {model.moments.slice(-3).map((ev, i) => (
                         <div key={ev.id} className={`gb-fan-card gb-fan-${i}`}>
-                          <img src={ev.photo} alt={ev.title} loading="lazy" />
+                          <BookPhoto src={ev.photo} origin={ev.photoOrigin} alt={ev.title} loading="lazy" />
                           {i === 1 && (
                             <span className="gb-fan-play" aria-hidden="true">
                               <Play size={13} />
@@ -960,7 +784,7 @@ export default function ChildPocketWorld({
                     <div className="gb-island-center">
                       <div className="gb-center-aura" />
                       <div className="gb-center-avatar">
-                        <img src={model.portraitPhoto} alt={child.name} />
+                        <BookPhoto src={model.portraitPhoto} alt={child.name} />
                       </div>
                       <span className="gb-center-ribbon">{child.name}的兴趣世界</span>
                     </div>
@@ -1010,7 +834,7 @@ export default function ChildPocketWorld({
                               setMapSubTab("stories");
                             }}
                           >
-                            <img src={t.photo} alt={t.name} loading="lazy" />
+                            <BookPhoto src={t.photo} origin={t.photoOrigin} alt={t.name} loading="lazy" />
                             {isActive && <i className="gb-polaroid-spark" aria-hidden="true" />}
                           </button>
                         </div>
@@ -1106,7 +930,7 @@ export default function ChildPocketWorld({
                             onClick={() => openMomentLightbox(story)}
                           >
                             <div className="gb-story-thumb">
-                              <img src={story.photo} alt={story.title} loading="lazy" />
+                              <BookPhoto src={story.photo} origin={story.photoOrigin} alt={story.title} loading="lazy" />
                               <span className="gb-thumb-play" aria-hidden="true">
                                 <Play size={11} />
                               </span>
@@ -1117,7 +941,7 @@ export default function ChildPocketWorld({
                                 {story.isReal && <span className="gb-real-pill tiny">真实观察</span>}
                               </div>
                               <strong>{story.title}</strong>
-                              <p>“{story.quote}”</p>
+                              <p>{story.quote}</p>
                             </div>
                           </button>
                         ))}
@@ -1215,6 +1039,7 @@ export default function ChildPocketWorld({
                   </div>
                 </header>
 
+                {!filteredArtifacts.length && <p className="family-empty">这一栏暂无照片或配图。</p>}
                 <div className="gb-gallery-grid">
                   {filteredArtifacts.map((art, idx) => (
                     <figure
@@ -1227,15 +1052,14 @@ export default function ChildPocketWorld({
                       onClick={() => openArtifactLightbox(art)}
                     >
                       <div className="gb-gallery-photo">
-                        <img src={art.photo} alt={art.title} loading="lazy" />
-                        <span className="gb-gallery-kind">{art.isReal ? "本班实录" : art.kind}</span>
+                        <BookPhoto src={art.photo} alt={art.title} loading="lazy" />
+                        {art.photoOrigin !== "illustration" && <span className="gb-gallery-kind">{art.kind}</span>}
                       </div>
                       <figcaption>
                         <div className="gb-gallery-meta">
                           <strong>{art.title}</strong>
                           <time>{art.date}</time>
                         </div>
-                        <blockquote>“{art.quote}”</blockquote>
                         <p>{art.caption}</p>
                       </figcaption>
                     </figure>
@@ -1268,7 +1092,7 @@ export default function ChildPocketWorld({
               <X size={18} />
             </button>
             <div className="gb-lightbox-media">
-              <img src={lightbox.photo} alt={lightbox.title} />
+              <BookPhoto src={lightbox.photo} origin={lightbox.photoOrigin} alt={lightbox.title} />
             </div>
             <div className="gb-lightbox-copy">
               <div className="gb-lightbox-tags">
@@ -1293,7 +1117,7 @@ export default function ChildPocketWorld({
                   <p>{lightbox.nextStep}</p>
                 </div>
               )}
-              {lightbox.realObs && (
+              {lightbox.realObs && onOpenObservation && (
                 <button
                   type="button"
                   className="gb-action-btn primary gb-lightbox-cta"
@@ -1313,7 +1137,7 @@ export default function ChildPocketWorld({
       )}
 
       {/* Live Generative AI Individual Child Growth Meeting */}
-      {meetingOpen && (
+      {meetingOpen && onOpenObservation && (
         <ChildGrowthMeeting
           child={child}
           observations={observations}
@@ -1324,6 +1148,16 @@ export default function ChildPocketWorld({
           }}
           onClose={() => setMeetingOpen(false)}
           notice={notice}
+        />
+      )}
+
+      {/* Page-by-Page A4 Printable Book Preview & PDF Export */}
+      {consented && printPreviewOpen && (
+        <GrowthBookPrintView
+          child={child}
+          book={book}
+          model={model}
+          onClose={() => setPrintPreviewOpen(false)}
         />
       )}
     </div>

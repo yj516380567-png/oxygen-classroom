@@ -33,6 +33,29 @@ export type CareCase = {
   match_reason?: string;
 };
 
+export type CareSchema = {
+  id: string;
+  name: string;
+  english: string;
+  book_title: string;
+  book_chapter: string;
+  piaget_process: string;
+  evidence: string;
+  core_meaning: string;
+  avoid_misread: string;
+  material_scaffold: string;
+};
+
+export type BookFigure = {
+  id: string;
+  code: string;
+  title: string;
+  chapter: string;
+  book_title: string;
+  summary: string;
+  star_use: string;
+};
+
 export type StarDraft = {
   s?: string;
   t?: string;
@@ -44,6 +67,8 @@ export type SeminarPack = {
   title: string;
   framework: string;
   domains: string[];
+  schemas?: CareSchema[];
+  book_figures?: BookFigure[];
   star: StarDraft;
   five_steps: {
     step: string;
@@ -154,6 +179,12 @@ function seminarToMarkdown(pack: SeminarPack): string {
     `# ${pack.title}`,
     `> 框架：${pack.framework}`,
     `> 五类初筛：${pack.domains.join(" / ")}`,
+    ...(pack.schemas?.length
+      ? [`> 疑似行为图式：${pack.schemas.map((s) => `${s.name}（${s.english}，${s.book_chapter}）`).join("；")}`]
+      : []),
+    ...(pack.book_figures?.length
+      ? [`> 书中理论图示：${pack.book_figures.map((f) => `${f.code}《${f.title}》（${f.chapter}）`).join("；")}`]
+      : []),
     "",
     "## STAR 典型事件骨架",
     `- **S（情境）**：${pack.star.s || ""}`,
@@ -268,6 +299,30 @@ export function SeminarPackModal({
                 <p>{pack.star.r}</p>
               </div>
             </div>
+            {(!!pack.schemas?.length || !!pack.book_figures?.length) && (
+              <div className="care-seminar-anchors">
+                {!!pack.schemas?.length && (
+                  <div className="care-seminar-anchor-row">
+                    <strong>识别的行为图式：</strong>
+                    {pack.schemas.map((sc) => (
+                      <span key={sc.id} className="care-schema-pill">
+                        {sc.name}（{sc.english}） · {sc.book_chapter}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {!!pack.book_figures?.length && (
+                  <div className="care-seminar-anchor-row">
+                    <strong>书中理论图示：</strong>
+                    {pack.book_figures.map((fg) => (
+                      <span key={fg.id} className="care-figure-pill">
+                        {fg.code}《{fg.title}》 · {fg.chapter}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="care-seminar-block">

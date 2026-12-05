@@ -91,7 +91,7 @@ class Observation(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_seconds: Mapped[int] = mapped_column(Integer, default=0)
     revision_count: Mapped[int] = mapped_column(Integer, default=0)
-    source: Mapped[str] = mapped_column(String(100), default="智能罗盘独立系统")
+    source: Mapped[str] = mapped_column(String(100), default="氧气教室")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

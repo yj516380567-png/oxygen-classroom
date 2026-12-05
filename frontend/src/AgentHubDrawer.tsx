@@ -554,7 +554,7 @@ export function AgentHubDrawer({
               {[
                 { id: "chat", label: "伙伴对话", icon: MessageSquare },
                 { id: "skills", label: "岗位配置", icon: BookOpen },
-                { id: "evolution", label: "进化审批", icon: Sparkles },
+                { id: "evolution", label: "梦笔提案", icon: Sparkles },
                 { id: "logs", label: "调用记录", icon: FileCode2 },
               ].map((item) => {
                 const Icon = item.icon;

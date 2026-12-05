@@ -7,7 +7,7 @@
     "table_round": "/models/kids-table-round.glb?v=1795881950",
     "armchair": "/models/armchair-boucle.glb?v=1795881950",
     "lounge_chair": "/models/lounge-chair.glb?v=1795881950",
-    "chair_studio": "/models/chair-studio.glb?v=1795881950",
+    "chair_studio": "/models/chair-studio.glb?v=1796116800",
     "piano": "/models/piano-upright.glb?v=1795881950",
     "teepee_tent": "/models/teepee-tent.glb?v=1795881950",
     "buddy_media": "/models/buddy-media-rigged.glb?v=1795881950",
@@ -38,7 +38,7 @@
     "prop_terrace_handle": "/models/prop-terrace-handle.glb?v=1795952860",
     "prop_disc_lamp": "/models/prop-disc-lamp.glb?v=1795952859",
     "prop_linear_lamp": "/models/prop-linear-lamp.glb?v=1795952860",
-    "prop_ceiling_fan": "/models/prop-ceiling-fan.glb?v=1795952859",
+    "prop_ceiling_fan": "/models/prop-ceiling-fan.glb?v=ad0bd4a81f78",
     "prop_garden_pavilion": "/models/prop-garden-pavilion.glb?v=1795952860",
     "prop_garden_tree_airier": "/models/prop-garden-tree-airier.glb?v=1795952861",
     "playground_balance_mound": "/models/playground-balance-mound.glb?v=1795955606",
@@ -51,7 +51,10 @@
     "playground_purple_pod": "/models/playground-purple-pod.glb?v=1795955608",
     "playground_ramp": "/models/playground-ramp.glb?v=1795955608",
     "playground_slide": "/models/playground-slide.glb?v=1795955608",
-    "playground_stairs": "/models/playground-stairs.glb?v=1795955609"
+    "playground_stairs": "/models/playground-stairs.glb?v=1795955609",
+    "prop_orienteering_punch": "/models/prop-orienteering-punch.glb?v=1796226847",
+    "prop_orienteering_fingercard": "/models/prop-orienteering-fingercard.glb?v=1796226847",
+    "prop_orienteering_flag": "/models/prop-orienteering-flag.glb?v=1796227181"
   },
   "animations": {
     "buddy_coordinator": {

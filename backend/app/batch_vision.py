@@ -5,6 +5,7 @@ import json
 import math
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 from PIL import Image, ImageDraw
 
@@ -12,6 +13,7 @@ from .config import settings
 from .media import MediaError, Storage, jpeg, masked_image, prepare_asset
 
 PRIVACY_METHOD = 'local-yolox-yunet-rapidocr-1.2'
+_face_detector_lock = Lock()
 
 
 def rect(x, y, w, h):
@@ -95,10 +97,31 @@ def engines():
         raise MediaError('本地画面去标识服务尚未就绪，材料已保留，请安装或修复后重试') from error
 
 
+def detect_faces(bgr):
+    detector = engines()[1]
+    height, width = bgr.shape[:2]
+    with _face_detector_lock:
+        detector.setInputSize((width, height))
+        _, faces = detector.detect(bgr)
+    return faces if faces is not None else ()
+
+
+def face_regions(image):
+    import cv2
+    import numpy as np
+
+    image = image.convert('RGB')
+    image.thumbnail((1280, 1280))
+    width, height = image.size
+    bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+    return [rect(x/width, y/height, w/width, h/height)
+            for x, y, w, h, *rest in detect_faces(bgr) if min(w, h) >= 24 and rest[-1] >= .85]
+
+
 def detect(image):
     import cv2
     import numpy as np
-    detector, face, ocr = engines()
+    detector, _, ocr = engines()
     rgb = np.asarray(image.convert('RGB'))
     height, width = rgb.shape[:2]
     ratio = min(640/height, 640/width)
@@ -128,14 +151,11 @@ def detect(image):
     masks=[]
     confident_faces=[]
     bgr = cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR)
-    face.setInputSize((width,height))
-    _, faces = face.detect(bgr)
-    if faces is not None:
-        for x,y,w,h,*rest in faces:
-            mask = rect((x-w*.25)/width,(y-h*.25)/height,w*1.5/width,h*1.5/height)
-            masks.append(mask)
-            if rest[-1] >= .80:
-                confident_faces.append(mask)
+    for x,y,w,h,*rest in detect_faces(bgr):
+        mask = rect((x-w*.25)/width,(y-h*.25)/height,w*1.5/width,h*1.5/height)
+        masks.append(mask)
+        if rest[-1] >= .80:
+            confident_faces.append(mask)
     # Also hide the head region of every detected person, including profiles/backs.
     for box in people:
         masks.append(person_head_mask(box,confident_faces,width,height))

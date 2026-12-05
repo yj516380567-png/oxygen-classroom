@@ -35,6 +35,7 @@ import {
 export type WorkspaceTool = {
   kind: "knowledge" | "models" | "hub" | "data";
   tab?: AgentHubTab;
+  dataTab?: "identities" | "table-sync";
   skillId?: OfficeSkillId;
   prompt?: string;
 };
@@ -189,6 +190,9 @@ export function WorkspaceToolPanel({
   onClose,
   onJumpDaily,
   onOpenObservationInput,
+  onOpenObservation,
+  onOpenCare,
+  onDataChanged,
   onSimulateHandoffs,
   eveningStatus,
   onEveningStatus,
@@ -201,6 +205,9 @@ export function WorkspaceToolPanel({
   onClose: () => void;
   onJumpDaily: () => void;
   onOpenObservationInput: () => void;
+  onOpenObservation?: (id: string) => void;
+  onOpenCare?: (id: string) => void;
+  onDataChanged?: () => void;
   onSimulateHandoffs?: (pairs: { source: string; target: string }[]) => void;
   eveningStatus?: EveningStatus;
   onEveningStatus: (status: EveningStatus) => void;
@@ -241,7 +248,17 @@ export function WorkspaceToolPanel({
         {tool.kind === "models" && (
           <ModelsPanel path={path} classId={classId} canEdit={canEdit} notice={notice} />
         )}
-        {tool.kind === "data" && <WorkspaceData classId={classId} children={children} notice={notice} />}
+        {tool.kind === "data" && (
+          <WorkspaceData
+            classId={classId}
+            children={children}
+            initialTab={tool.dataTab}
+            onOpenObservation={onOpenObservation}
+            onOpenCare={onOpenCare}
+            onChanged={onDataChanged}
+            notice={notice}
+          />
+        )}
       </section>
     </Dialog>
   );

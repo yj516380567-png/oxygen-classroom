@@ -20,6 +20,228 @@ from .agent_models import FeltBoardPin
 from .models import Child, DailyRecord, Observation
 
 CARE_DOMAINS = ('社会情感', '认知', '生活', '语言', '动作')
+BOOK_TITLE = '《0—3岁婴幼儿发展与回应式课程设计：在关系中学习》'
+
+# 婴幼儿 9 大经典认知行为图式（锚定《0—3岁婴幼儿发展与回应式课程设计》第3章皮亚杰图式理论与第8章认知发展概念）
+SCHEMA_CATALOG: list[dict] = [
+    {
+        'id': 'enveloping',
+        'name': '包裹图式',
+        'english': 'Enveloping',
+        'aliases': ('包裹图式', '包裹', '蒙盖图式', '遮盖图式', 'enveloping'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式·同化与顺应」 · 第8章「客体永久性与空间的使用」',
+        'default_piaget': '同化与图式探索',
+        'core_meaning': '通过把身体、头脸或玩具完全包起来、盖住再露出来，反复检验“被遮盖后依然存在（客体永久性）”以及身体与外部空间的边界。',
+        'avoid_misread': '容易被误判为「抗拒集体 / 害羞躲藏 / 故意破坏窗帘」',
+        'material_scaffold': '提供轻薄透气纱巾、小毯子、手帕、布袋与小动物玩偶，允许在安静角安全地练习“盖上—掀开—包起来”。',
+        'strong_keywords': ('卷窗帘', '裹在身上', '包起来', '包裹图式', '裹进', '裹住', '包住', '蒙头', '蒙在头', '盖住头', '把自己盖', '藏进布', '套在头'),
+        'support_keywords': ('窗帘', '纱巾', '丝巾', '布料', '盖住', '裹', '遮住', '钻进被', '藏起来'),
+    },
+    {
+        'id': 'enclosing',
+        'name': '围合图式',
+        'english': 'Enclosing',
+        'aliases': ('围合图式', '围合', '边界图式', 'enclosing'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式建构」 · 第8章「空间的使用」',
+        'default_piaget': '同化与空间探索',
+        'core_meaning': '喜欢用积木、线条、围栏圈出一个边界，或把自己钻进纸箱、帐篷、桌下，探索“里面/外面”的封闭空间与安全边界感。',
+        'avoid_misread': '容易被误判为「孤僻不合群 / 霸占玩具地盘」',
+        'material_scaffold': '投放开放纸箱、矮围栏积木、呼啦圈、小帐篷或地贴框，支持孩子建构“小家/停车场”并邀请同伴敲门拜访。',
+        'strong_keywords': ('围合图式', '围成一圈', '围起来', '圈起来', '钻纸箱', '钻进纸箱', '钻桌底', '钻到桌子底', '躲进帐篷', '筑围墙'),
+        'support_keywords': ('纸箱', '帐篷', '围栏', '围一圈', '圈出', '桌下', '钻进去', '围住'),
+    },
+    {
+        'id': 'containing',
+        'name': '容纳与倾倒图式',
+        'english': 'Containing',
+        'aliases': ('容纳与倾倒图式', '容纳图式', '倾倒图式', '盛装图式', 'containing', 'emptying'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式建构」 · 第8章「空间的使用与因果关系」',
+        'default_piaget': '同化与因果验证',
+        'core_meaning': '通过反复把物品装入、塞进、倒满、再一股脑倒出来，直觉式探索容积大小、满与空、进去与出来的空间因果关系。',
+        'avoid_misread': '容易被误判为「乱倒玩具 / 故意搞破坏 / 不爱收拾」',
+        'material_scaffold': '提供不同口径的收纳篮、塑料瓶、漏斗、小勺、木珠或海洋球，划定低矮托盘区，把“倾倒”转化为有边界的盛装探索。',
+        'strong_keywords': ('容纳图式', '倾倒图式', '容纳与倾倒', '倒来倒去', '装进盒再倒', '装进去又倒', '倒出来又装', '装满又倒', '掏空', '一股脑倒'),
+        'support_keywords': ('倒出来', '装进去', '塞进', '塞满', '倒掉', '倒光', '装盒', '盛装', '舀进', '桶里', '袋子里'),
+    },
+    {
+        'id': 'trajectory',
+        'name': '轨迹图式',
+        'english': 'Trajectory',
+        'aliases': ('轨迹图式', '轨线图式', '抛掷图式', 'trajectory'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式·同化与顺应」 · 第8章「运动对象与因果关系」',
+        'default_piaget': '顺应与因果验证',
+        'core_meaning': '对物体在空中、斜面或地面上的直线/抛物线运动着迷，通过反复扔、推落、滚球、看水流或荡秋千，研究力度、重力与方向。',
+        'avoid_misread': '容易被误判为「乱扔东西 / 脾气差 / 故意砸人」',
+        'material_scaffold': '将“禁止扔”转为安全替代：投放软绒球、丝巾抛接、斜坡轨道滚车、管道落球和戏水倾流，满足孩子对运动轨迹的好奇。',
+        'strong_keywords': ('轨迹图式', '轨线图式', '反复扔', '不停扔', '往地上扔', '推下去看', '反复推落', '看它掉', '看水流', '滚下去', '抛出去'),
+        'support_keywords': ('扔出去', '掉下去', '斜坡', '轨道', '滚球', '滑下去', '抛', '砸地上', '丢出去'),
+    },
+    {
+        'id': 'transporting',
+        'name': '搬运图式',
+        'english': 'Transporting',
+        'aliases': ('搬运图式', '运送图式', '搬运', 'transporting'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式建构」 · 第8章「工具与空间的使用」 · 第10章「运动学习与发展」',
+        'default_piaget': '同化与工具使用',
+        'core_meaning': '热衷于用手、篮子、帆布袋或推车把物品从 A 区搬运到 B 区，体验物体位移、重量控制、工具载运以及“把东西带在身边”的掌控感。',
+        'avoid_misread': '容易被误判为「串区乱拿玩具 / 破坏区角归位」',
+        'material_scaffold': '提供小布袋、带提手小篮、学步推车和“送货目的地”托盘，让孩子担任小搬运工，在真实位移中自然完成归类与收拾。',
+        'strong_keywords': ('搬运图式', '搬来搬去', '提着篮子走', '装满袋子走', '运到另一边', '来回搬', '一直搬', '满屋子拿'),
+        'support_keywords': ('搬运', '推车', '拎着走', '提着走', '运过去', '运到', '抱到另一边', '搬过去'),
+    },
+    {
+        'id': 'rotation',
+        'name': '旋转图式',
+        'english': 'Rotation',
+        'aliases': ('旋转图式', '转动图式', '旋转', 'rotation'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式建构」 · 第8章「运动对象与因果关系」',
+        'default_piaget': '同化与感官因果探索',
+        'core_meaning': '对圆形和旋转运动有持续兴趣，通过反复拨动车轮、拧开瓶盖、转陀螺、看风扇或原地转圈，感知圆周运动与前庭觉平衡。',
+        'avoid_misread': '容易被误判为「刻板动作 / 不好好玩小车」',
+        'material_scaffold': '提供齿轮板、带旋钮/拧盖的瓶罐、风车、陀螺、滚筒和大转盘，支持孩子用指尖和全身安全体验旋转规律。',
+        'strong_keywords': ('旋转图式', '转车轮', '拨车轮', '原地转圈', '不停转', '反复拧', '拧盖子', '看风扇转', '转陀螺'),
+        'support_keywords': ('车轮', '旋转', '转圈', '陀螺', '齿轮', '风车', '旋钮', '滚筒', '拧开', '转来转去'),
+    },
+    {
+        'id': 'connecting',
+        'name': '连接与断开图式',
+        'english': 'Connecting & Disconnecting',
+        'aliases': ('连接与断开图式', '连接图式', '拆装图式', 'connecting'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式建构」 · 第8章「工具的使用与因果关系」',
+        'default_piaget': '顺应与手眼协调探索',
+        'core_meaning': '喜欢反复把物体拼上再拆开、粘上再撕开、扣上再解开或把磁力片/轨道首尾相连，探索结构结合、因果力度与精细动作控制。',
+        'avoid_misread': '容易被误判为「只会拆不会搭 / 破坏别人拼好的作品」',
+        'material_scaffold': '投放磁力火车、大颗粒插塑、魔术贴布书、按扣/拉链练习板和木质轨道，既满足“接上”也合法支持“拆开”。',
+        'strong_keywords': ('连接图式', '连接与断开', '拼上又拆', '拆了又拼', '反复拆', '反复插', '连成一串', '粘上又撕', '扣上又解'),
+        'support_keywords': ('拼插', '磁力片', '拉链', '魔术贴', '扣子', '轨道连接', '拆开', '撕开', '接在一起'),
+    },
+    {
+        'id': 'positioning',
+        'name': '定位与排列图式',
+        'english': 'Positioning',
+        'aliases': ('定位与排列图式', '排列图式', '定位图式', '排序图式', 'positioning'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式建构」 · 第8章「空间的使用与分类」',
+        'default_piaget': '同化与秩序分类建构',
+        'core_meaning': '专注地把物品排成长队、对称对齐、按颜色大小分组或严格摆放在边缘线上，是早期空间秩序感、一一对应与数学分类的萌芽。',
+        'avoid_misread': '容易被误判为「强迫症 / 玩法单一死板」',
+        'material_scaffold': '提供颜色或大小渐变的小动物、贝壳、纽扣、格子托盘与自然物，蹲下来轻声描述孩子的排列顺序而不急于打乱或考问。',
+        'strong_keywords': ('排列图式', '定位图式', '定位与排列', '排成一排', '排长队', '排成一条', '整齐排列', '对称摆放', '沿着边摆'),
+        'support_keywords': ('排队', '对齐', '一排', '排列', '摆整齐', '按颜色', '按大小', '一个个摆', '分类摆'),
+    },
+    {
+        'id': 'transforming',
+        'name': '转化图式',
+        'english': 'Transforming',
+        'aliases': ('转化图式', '变形图式', '混合图式', 'transforming'),
+        'book_title': BOOK_TITLE,
+        'book_chapter': '第3章「建构主义：图式·顺应与平衡」 · 第8章「因果关系与自然世界」',
+        'default_piaget': '顺应与自然因果探索',
+        'core_meaning': '着迷于材料形态、质地或颜色的变化——把沙和水混合、揉捏面团/彩泥、颜料混色、冰块融化或看光影变形，建构“我的动作能改变物质”的因果概念。',
+        'avoid_misread': '容易被误判为「弄脏衣服 / 瞎搅和浪费材料」',
+        'material_scaffold': '准备防水罩衣和开放感官盘，投放水沙、可食用面团、手指画颜料、海绵吸水或光影影子游戏，让变化过程清晰可见。',
+        'strong_keywords': ('转化图式', '沙和水混', '水和沙', '混色', '颜料搅', '揉面团', '捏成不同', '冰块融化', '影子变'),
+        'support_keywords': ('彩泥', '橡皮泥', '面团', '沙水', '玩水', '颜料', '涂抹', '搅拌', '融化', '光影', '影子'),
+    },
+]
+
+# 《0—3岁婴幼儿发展与回应式课程设计：在关系中学习》原文核对过的核心理论图示与参照表
+BOOK_FIGURES_CATALOG: list[dict] = [
+    {
+        'id': 'fig-3-1',
+        'code': '图3.1',
+        'title': '交互发展理论与干预点',
+        'chapter': '第3章 理解与运用理论',
+        'book_title': BOOK_TITLE,
+        'summary': '萨莫诺夫交互模型：婴幼儿行为刺激 → 成人对行为意义的重新解读 → 成人回应照料。改变“对意义的解读”本身就是关键干预点。',
+        'star_use': '用于 STAR 的 T→A 转化：先暂停旧有评判，重新解码行为意义，再调整回应动作。',
+        'scenes': ('入托与过渡', '进餐', '游戏与交流', '同伴交往', '其他'),
+        'keywords': ('反复', '图式', '解码', '误判', '推碗', '转头', '窗帘', '不配合', '等待', '信号'),
+    },
+    {
+        'id': 'fig-6-1',
+        'code': '图6.1',
+        'title': '行为组织层次',
+        'chapter': '第6章 情感学习与发展',
+        'book_title': BOOK_TITLE,
+        'summary': '展示「生理调节 → 运动控制 → 状态调节 → 注意与互动」四层组织阶梯；当底层疲劳、困倦或感官过载时，孩子会先退回自我保护而非参与互动。',
+        'star_use': '用于排查“看似抗拒/退缩”是否属于困倦、声音/光线过载或状态未降速。',
+        'scenes': ('午睡与起床', '情绪与安抚', '入托与过渡'),
+        'keywords': ('揉眼', '打哈欠', '困', '午睡', '翻来覆去', '起床', '捂耳朵', '吵', '音乐', '过载', '躲', '窗帘', '退缩', '烦躁'),
+    },
+    {
+        'id': 'fig-1-2',
+        'code': '图1.2',
+        'title': '有关婴幼儿发展与课程设计的关系模式',
+        'chapter': '第1章 婴幼儿期的重要性：一种以关系为基础的模式',
+        'book_title': BOOK_TITLE,
+        'summary': '婴幼儿在安全、积极、可预测的师幼与亲子关系网中学习；一对关系的质量（如晨间交接与熟悉成人接应）直接支撑孩子的安全感与探索动机。',
+        'star_use': '用于入托分离、建立安全基地与家园一致衔接的回应设计。',
+        'scenes': ('入托与过渡', '情绪与安抚'),
+        'keywords': ('入园', '分离', '妈妈', '爸爸', '门框', '哭', '安抚巾', '小熊', '依恋', '抱', '拉衣角', '陌生', '告别'),
+    },
+    {
+        'id': 'fig-3-3',
+        'code': '图3.3',
+        'title': '马斯洛的人类需求层次理论',
+        'chapter': '第3章 理解与运用理论',
+        'book_title': BOOK_TITLE,
+        'summary': '底层的生理（饥饿、睡眠、舒适）与安全归属需求被满足后，婴幼儿才会自然进入高层的自主参与和认知探索。',
+        'star_use': '提醒教师在孩子哭闹、拒食或贴墙观望时，先照护安全感与生理需求，不催赶集体任务。',
+        'scenes': ('入托与过渡', '进餐', '午睡与起床', '情绪与安抚'),
+        'keywords': ('饿', '困', '累', '安全感', '哭', '不吃', '贴墙', '站着不动', '抱', '不愿进去', '没睡好'),
+    },
+    {
+        'id': 'fig-1-1',
+        'code': '图1.1',
+        'title': '婴幼儿的学习和发展领域',
+        'chapter': '第1章 婴幼儿期的重要性：一种以关系为基础的模式',
+        'book_title': BOOK_TITLE,
+        'summary': '情绪情感、社会性、语言、认知与身体/运动/感知觉五大领域彼此交织，婴幼儿通过重复动作图式同时促进动作控制、认知建构与语言表达。',
+        'star_use': '用于跨领域看待孩子的图式探索，把“看似捣乱的动作”还原为多领域发展证据。',
+        'scenes': ('游戏与交流', '其他'),
+        'keywords': ('积木', '图式', '探索', '排列', '倾倒', '包裹', '轨迹', '搬运', '旋转', '拼插', '影子', '画', '涂抹', '好奇'),
+    },
+    {
+        'id': 'tbl-13-1',
+        'code': '表13.1 / 图13.1–13.2',
+        'title': '回应式常规与婴幼儿教室空间平面图',
+        'chapter': '第13章 一日常规、环境和机会：日常关系',
+        'book_title': BOOK_TITLE,
+        'summary': '把进餐、午睡、换尿布/如厕、入离托与“安静舒适角落”都设计为可预测、可参与的合作过程，而非单向催促。',
+        'star_use': '用于一日常规（进餐、如厕、午睡、过渡）的提前预告、分步选择与环境减负微调。',
+        'scenes': ('进餐', '如厕与清洁', '午睡与起床', '入托与过渡'),
+        'keywords': ('进餐', '吃饭', '推碗', '勺', '尿布', '尿不湿', '如厕', '马桶', '洗手', '踢腿', '午睡', '起床', '穿鞋', '安静角', '过渡'),
+    },
+    {
+        'id': 'tbl-14-1',
+        'code': '表14.1 / 3R 方法',
+        'title': '观察确定行为目的与 3R（尊重·反思·联系）指导方法',
+        'chapter': '第14章 尊重、反思与联系：3R 指导方法',
+        'book_title': BOOK_TITLE,
+        'summary': '通过记录「之前发生了什么 → 儿童行为 → 之后发生了什么 → 可能目的」，读懂抢玩具、推人、咬人背后的语言滞后与边界需求。',
+        'star_use': '用于同伴冲突与情绪爆发的循证拆解：先护安全、描述事实、翻译意图，再提供替代办法。',
+        'scenes': ('同伴交往', '情绪与安抚'),
+        'keywords': ('抢', '推', '打', '咬', '冲突', '同伴', '轮流', '小车', '推人', '发脾气', '抗拒', '踢腿'),
+    },
+]
+
+_SCHEMA_INDEX = {item['id']: item for item in SCHEMA_CATALOG}
+_FIGURE_INDEX = {item['id']: item for item in BOOK_FIGURES_CATALOG}
+
+# 避免把纯生活常规词误判为行为图式（宁缺毋滥）
+_SCHEMA_EXCLUSIONS: dict[str, tuple[str, ...]] = {
+    'enveloping': ('盖好被子午睡', '踢被子'),
+    'trajectory': ('推碗', '推勺', '推同伴', '推人', '推开碗', '推开勺'),
+    'containing': ('尿不湿', '换尿布'),
+}
 
 HUMAN_INTENT_BOUNDARY = (
     'AI 仅完成非语言行为初筛、STAR 结构草稿与相似案例检索；'
@@ -433,7 +655,253 @@ def classify_domains(scene: str, text: str, extra: list[str] | None = None) -> l
     return ranked[:3] if ranked else ['社会情感']
 
 
-def build_hypotheses(scene: str, text: str, interpretation: str = '', ai_hypotheses: list[str] | None = None) -> list[dict]:
+def _match_schema_entry(raw_name: str) -> dict | None:
+    clean = str(raw_name or '').strip()
+    if not clean:
+        return None
+    low = clean.lower()
+    if low in _SCHEMA_INDEX:
+        return _SCHEMA_INDEX[low]
+    for item in SCHEMA_CATALOG:
+        if item['name'] in clean or item['english'].lower() in low:
+            return item
+        for alias in item['aliases']:
+            if alias.lower() in low:
+                return item
+    return None
+
+
+def _public_schema(item: dict, *, piaget_process: str = '', evidence: str = '') -> dict:
+    return {
+        'id': item['id'],
+        'name': item['name'],
+        'english': item['english'],
+        'book_title': item['book_title'],
+        'book_chapter': item['book_chapter'],
+        'piaget_process': (piaget_process or item['default_piaget']).strip(),
+        'evidence': evidence.strip(),
+        'core_meaning': item['core_meaning'],
+        'avoid_misread': item['avoid_misread'],
+        'material_scaffold': item['material_scaffold'],
+    }
+
+
+def _public_figure(item: dict, *, why_relevant: str = '') -> dict:
+    return {
+        'id': item['id'],
+        'code': item['code'],
+        'title': item['title'],
+        'chapter': item['chapter'],
+        'book_title': item['book_title'],
+        'summary': item['summary'],
+        'star_use': why_relevant.strip() or item['star_use'],
+    }
+
+
+def identify_schemas(
+    scene: str,
+    text: str,
+    ai_schemas: list[str] | None = None,
+    limit: int = 2,
+) -> list[dict]:
+    """Identify 0-2 authentic toddler play/cognitive schemas grounded in the book.
+
+    Strictly evidence-based: returns [] for pure physiological/separation/routine
+    moments rather than forcing a schema label.
+    """
+    results: list[dict] = []
+    seen: set[str] = set()
+    clean_text = (text or '').strip()
+
+    # 1. Parse AI-proposed schemas first, validating strictly against SCHEMA_CATALOG
+    if ai_schemas:
+        for raw in ai_schemas:
+            raw_s = str(raw or '').strip()
+            if not raw_s:
+                continue
+            parts = [p.strip() for p in re.split(r'[｜|]+', raw_s) if p.strip()]
+            name_part = parts[0]
+            piaget_part = ''
+            evidence_part = ''
+            if len(parts) >= 3:
+                piaget_part = parts[1][:24]
+                evidence_part = parts[2][:120]
+            elif len(parts) == 2:
+                if any(tok in parts[1] for tok in ('同化', '顺应', '平衡', '探索')):
+                    piaget_part = parts[1][:24]
+                else:
+                    evidence_part = parts[1][:120]
+            elif '：' in name_part or ':' in name_part:
+                head, tail = re.split(r'[：:]', name_part, maxsplit=1)
+                name_part = head.strip()
+                evidence_part = tail.strip()[:120]
+            entry = _match_schema_entry(name_part)
+            if entry and entry['id'] not in seen:
+                seen.add(entry['id'])
+                results.append(
+                    _public_schema(
+                        entry,
+                        piaget_process=piaget_part,
+                        evidence=evidence_part or '结合本次现场可见动作与重复节奏识别，待教师现场确认。',
+                    )
+                )
+            if len(results) >= limit:
+                return results
+
+    # If live AI explicitly inspected the case and returned [] (non-None empty list),
+    # still run strong-keyword deterministic safety net so unmistakable classic cues
+    # (e.g., 反复卷窗帘 / 倒来倒去) are never missed, while avoiding weak guesses.
+    has_repeat = any(tok in clean_text for tok in ('反复', '不停', '一遍', '一直', '来回', '又', '不断', '重复'))
+    scored: list[tuple[int, int, dict, list[str]]] = []
+    for idx, item in enumerate(SCHEMA_CATALOG):
+        if item['id'] in seen:
+            continue
+        if any(ex in clean_text for ex in _SCHEMA_EXCLUSIONS.get(item['id'], ())):
+            continue
+        strong_hits = [kw for kw in item['strong_keywords'] if kw in clean_text]
+        support_hits = [kw for kw in item['support_keywords'] if kw in clean_text]
+        score = 0
+        hits: list[str] = []
+        if strong_hits:
+            score = len(strong_hits) * 6 + len(support_hits) * 2
+            hits = strong_hits + [k for k in support_hits if k not in strong_hits]
+        elif ai_schemas is None:
+            # Conservative rule-based fallback (method/demo mode): require >=2 support cues
+            # or (play scene + repeat cue + 1 support cue) so routine cases stay []
+            if len(support_hits) >= 2:
+                score = len(support_hits) * 3 + (2 if has_repeat else 0)
+                hits = support_hits
+            elif len(support_hits) == 1 and has_repeat and scene in ('游戏与交流', '入托与过渡', '其他'):
+                score = 3
+                hits = support_hits
+        if score >= 3:
+            scored.append((score, -idx, item, hits))
+
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    top_score = scored[0][0] if scored else 0
+    for score, _neg_idx, item, hits in scored:
+        if len(results) >= limit:
+            break
+        # When we already have a strong schema match, never attach a weak single-cue guess
+        if (results or top_score >= 6) and score < 6:
+            break
+        seen.add(item['id'])
+        ev = f'可见线索命中「{"、".join(hits[:3])}」，呈现{item["name"]}特征（待教师现场确认）。'
+        results.append(_public_schema(item, evidence=ev))
+
+    return results[:limit]
+
+
+def resolve_schemas_by_ids(schema_ids: list[str] | None, stored_schemas: list[dict] | None = None) -> list[dict]:
+    """Resolve persisted schema objects or IDs into verified catalog entries."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    if stored_schemas:
+        for item in stored_schemas:
+            if not isinstance(item, dict):
+                continue
+            entry = _match_schema_entry(item.get('id') or item.get('name', ''))
+            if entry and entry['id'] not in seen:
+                seen.add(entry['id'])
+                out.append(
+                    _public_schema(
+                        entry,
+                        piaget_process=str(item.get('piaget_process') or ''),
+                        evidence=str(item.get('evidence') or ''),
+                    )
+                )
+    for sid in schema_ids or []:
+        entry = _match_schema_entry(sid)
+        if entry and entry['id'] not in seen:
+            seen.add(entry['id'])
+            out.append(_public_schema(entry))
+    return out[:3]
+
+
+def match_book_figures(
+    scene: str,
+    text: str,
+    domains: list[str] | None = None,
+    schemas: list[dict] | None = None,
+    ai_figure_ids: list[str] | None = None,
+    limit: int = 2,
+) -> list[dict]:
+    """Select 1-2 verified diagrams/tables from the responsive care book for STAR."""
+    results: list[dict] = []
+    seen: set[str] = set()
+    clean_text = (text or '').strip()
+    domains = domains or []
+
+    for fid in ai_figure_ids or []:
+        item = _FIGURE_INDEX.get(str(fid or '').strip())
+        if item and item['id'] not in seen:
+            seen.add(item['id'])
+            results.append(_public_figure(item))
+        if len(results) >= limit:
+            return results
+
+    scored: list[tuple[int, int, dict]] = []
+    for idx, item in enumerate(BOOK_FIGURES_CATALOG):
+        if item['id'] in seen:
+            continue
+        score = 0
+        if scene in item['scenes']:
+            score += 4
+        kw_hits = [kw for kw in item['keywords'] if kw in clean_text]
+        score += len(kw_hits) * 3
+        if schemas:
+            if item['id'] == 'fig-3-1':
+                score += 5
+            elif item['id'] == 'fig-1-1':
+                score += 4
+        if '生活' in domains and item['id'] == 'tbl-13-1':
+            score += 3
+        if '社会情感' in domains and item['id'] in ('fig-1-2', 'fig-6-1'):
+            score += 2
+        if score > 0:
+            scored.append((score, -idx, item))
+
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    for _score, _neg_idx, item in scored:
+        if len(results) >= limit:
+            break
+        seen.add(item['id'])
+        results.append(_public_figure(item))
+
+    if not results:
+        results.append(_public_figure(_FIGURE_INDEX['fig-3-1']))
+    return results[:limit]
+
+
+def resolve_book_figures_by_ids(
+    figure_ids: list[str] | None,
+    stored_figures: list[dict] | None = None,
+) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    if stored_figures:
+        for item in stored_figures:
+            if not isinstance(item, dict):
+                continue
+            entry = _FIGURE_INDEX.get(str(item.get('id') or '').strip())
+            if entry and entry['id'] not in seen:
+                seen.add(entry['id'])
+                out.append(_public_figure(entry, why_relevant=str(item.get('star_use') or '')))
+    for fid in figure_ids or []:
+        entry = _FIGURE_INDEX.get(str(fid or '').strip())
+        if entry and entry['id'] not in seen:
+            seen.add(entry['id'])
+            out.append(_public_figure(entry))
+    return out[:3]
+
+
+def build_hypotheses(
+    scene: str,
+    text: str,
+    interpretation: str = '',
+    ai_hypotheses: list[str] | None = None,
+    schemas: list[dict] | None = None,
+) -> list[dict]:
     """Generate 2-3 competing tentative hypotheses so the teacher explicitly confirms intent."""
     hypotheses: list[dict] = []
     seen: set[str] = set()
@@ -461,6 +929,16 @@ def build_hypotheses(scene: str, text: str, interpretation: str = '', ai_hypothe
                 add(head[:28], tail, '结合孩子当下的表情、眼神与前后 2 分钟情境现场核实。')
             else:
                 add(f'备选假设 {idx + 1}', clean, '通过停顿等待与二次观察验证这一猜想。')
+
+    # Surface identified toddler play schema explicitly as a tentative hypothesis when not yet covered
+    if schemas:
+        first_schema = schemas[0]
+        if not any(first_schema['name'] in h['label'] or first_schema['name'] in h['detail'] for h in hypotheses):
+            add(
+                f'认知图式 · {first_schema["name"]}（{first_schema["english"]}）',
+                f'{first_schema["core_meaning"]}（见书{first_schema["book_chapter"]}，避免误判为{first_schema["avoid_misread"].replace("容易被误判为", "")}）。',
+                f'观察孩子眼神是否明亮、动作是否重复有节奏；尝试顺势投放替代材料：{first_schema["material_scaffold"][:42]}',
+            )
 
     # Targeted Hangzhou frontline non-verbal cue hypotheses
     if any(k in text for k in ('窗帘', '包裹', '钻', '盖住', '蒙头')):
@@ -565,15 +1043,23 @@ def build_star_draft(
     reaction: str = '',
     teacher_intent: str = '',
     followup: str = '',
+    schemas: list[dict] | None = None,
+    book_figures: list[dict] | None = None,
 ) -> dict[str, str]:
     s_text = f'{scene}（{age}）：{(question or "现场素材记录").strip()}'
     t_parts = []
     if signals.strip():
         t_parts.append(f'可见行为证据：{signals.strip()}')
+    if schemas:
+        schema_desc = '、'.join(f'「{sc["name"]}（{sc["english"]}，{sc["book_chapter"]}）」' for sc in schemas[:2])
+        t_parts.append(f'疑似行为图式：{schema_desc}')
+    if book_figures:
+        fig_desc = '、'.join(f'{fg["code"]}《{fg["title"]}》' for fg in book_figures[:2])
+        t_parts.append(f'书中图示参照：{fig_desc}')
     if teacher_intent.strip():
         t_parts.append(f'教师确认意图：{teacher_intent.strip()}')
     else:
-        t_parts.append('意图待教师确认（先保留事实，不急于贴标签）')
+        t_parts.append('最终意图待教师现场确认（先保留事实，不急于贴标签）')
     a_text = action.strip() or '先蹲下放慢语速，描述可见事实并留出等待回应的空间。'
     r_text = (
         reaction.strip()
@@ -582,7 +1068,7 @@ def build_star_draft(
     )
     return {
         's': s_text[:320],
-        't': '；'.join(t_parts)[:360],
+        't': '；'.join(t_parts)[:480],
         'a': a_text[:360],
         'r': r_text[:320],
     }
@@ -659,9 +1145,13 @@ def build_seminar_pack(
     followup: str,
     domains: list[str],
     matched_cases: list[dict],
+    schemas: list[dict] | None = None,
+    book_figures: list[dict] | None = None,
     child_name: str = '',
     ai_extra: dict | None = None,
 ) -> dict:
+    schemas = schemas or []
+    book_figures = book_figures or []
     star = build_star_draft(
         scene=scene,
         age=age,
@@ -671,6 +1161,8 @@ def build_seminar_pack(
         reaction=reaction,
         teacher_intent=teacher_intent,
         followup=followup,
+        schemas=schemas,
+        book_figures=book_figures,
     )
     top_case = matched_cases[0] if matched_cases else CLASSIC_CASES[0]
     subject_label = f'{child_name} · ' if child_name else ''
@@ -703,6 +1195,16 @@ def build_seminar_pack(
     ]
     strategy_checklist = [s for s in (ai_extra or {}).get('strategy_checklist', []) if str(s).strip()][:5] or default_strategies
 
+    schema_note = (
+        f'疑似行为图式：{"、".join(s["name"] for s in schemas)}（{schemas[0]["book_chapter"]}）；'
+        if schemas
+        else ''
+    )
+    figure_note = (
+        '书中理论图示：' + '、'.join(f"{fg['code']}《{fg['title']}》" for fg in book_figures) + '。'
+        if book_figures
+        else ''
+    )
     five_steps = [
         {
             'step': '01',
@@ -713,7 +1215,7 @@ def build_seminar_pack(
         {
             'step': '02',
             'name': '读表征 · 行为解码与分歧追问',
-            'ai_support': f'已列出对照解码要点：{top_case["decode_note"]}',
+            'ai_support': f'{schema_note}{figure_note}对照解码要点：{top_case["decode_note"]}',
             'human_lead': '重点展开教师间不同解读的追问与交锋（如“图式探索 vs 困倦退缩”），不求立刻统一口径。',
         },
         {
@@ -740,6 +1242,8 @@ def build_seminar_pack(
         'title': title,
         'framework': '上城区「五步闭环研讨」 × 西湖区 STAR 分组教研',
         'domains': domains,
+        'schemas': schemas,
+        'book_figures': book_figures,
         'star': star,
         'five_steps': five_steps,
         'contrast_table': contrast_table,

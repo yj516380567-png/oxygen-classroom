@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     codex_notice_model: str = "gpt-6.2-sol"
     codex_guidance_model: str = "gpt-6.2-sol"
     codex_timeout: int = 300
+    family_books_enabled: bool = False
+    parent_tour_realtime_enabled: bool = False
+    family_realtime_enabled: bool = False
+    doubao_realtime_api_key: str = ""
+    doubao_realtime_voice: str = "zh_female_vv_jupiter_bigtts"
     parent_tour_voice_path: Path = Path(".runtime/parent-tour-voice")
     office_sample: bool = False
     text_provider: str = "dashscope"
@@ -59,6 +64,7 @@ class Settings(BaseSettings):
     modelscope_cache: Path = Path(".runtime/models")
     vision_models_path: Path = Path(".runtime/vision-models")
     aitable_sync_enabled: bool = False
+    demo_sync_rehearsal: bool = False
     aitable_class_id: str = ''
     aitable_base_id: str = ''
     aitable_teacher_id: str = ''

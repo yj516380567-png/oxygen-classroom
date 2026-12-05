@@ -59,7 +59,10 @@ export type GlbSlotId =
   | "playground_leaf_deck"
   | "playground_ramp"
   | "playground_stairs"
-  | "playground_balance_mound";
+  | "playground_balance_mound"
+  | "prop_orienteering_punch"
+  | "prop_orienteering_fingercard"
+  | "prop_orienteering_flag";
 
 export type GlbManifest = {
   version?: number;

@@ -92,8 +92,10 @@ export function loadEveningStatus(classId: string, signal?: AbortSignal) {
   return api<EveningStatus>(`${root}/evening-status?class_id=${encodeURIComponent(classId)}`, { signal });
 }
 
-export function reflectSkills(classId: string, triggerMode: "manual" | "evening", force = false) {
-  return post<ReflectionResult>(`${root}/reflect`, { class_id: classId, trigger_mode: triggerMode, force, notify_dingtalk: true });
+export function reflectSkills(classId: string, triggerMode: "manual" | "evening", force = false, signal?: AbortSignal) {
+  return api<ReflectionResult>(`${root}/reflect`, {
+    method: "POST", signal, body: JSON.stringify({ class_id: classId, trigger_mode: triggerMode, force, notify_dingtalk: true }),
+  });
 }
 
 export function notificationMessage(status: NotificationStatus, receipt: Receipt = {}) {
@@ -109,7 +111,7 @@ export function notificationMessage(status: NotificationStatus, receipt: Receipt
 }
 
 export function reflectionMessage(result: ReflectionResult) {
-  if (!result.created_count && !result.errors.length) return "没有新的改进信号，待审提案已保留。";
+  if (!result.created_count && !result.errors.length) return "今晚没有新的改进线索。";
   const summary = result.created_count ? `已新增 ${result.created_count} 条待审提案。` : "";
   const issues = result.errors.map(({ skill_id, message }) => `${skillName(skill_id)}：${message}`).join("；");
   return `${summary}${result.created_count ? notificationMessage(result.dingtalk_status, result.dingtalk_receipt) + "。" : ""}${issues}`;
@@ -136,7 +138,7 @@ export function MessageCorrection({ messageId, feedback, tags, canEdit, onSaved,
   const [selected, setSelected] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [saving, setSaving] = useState(false);
-  if (feedback) return <span className="evolution-feedback-saved"><Check size={13} /> 已记入今晚复盘</span>;
+  if (feedback) return <span className="evolution-feedback-saved"><Check size={13} /> 已记入梦笔</span>;
   if (!canEdit) return null;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -223,7 +225,7 @@ export function EvolutionPanel({ classId, canEdit, onStatus, onPromptChanged, on
   }
 
   if (!data) return <div className="evolution-panel" role="status">
-    {error ? <>{error} <button type="button" onClick={() => void refresh()}>重试</button></> : "正在读取进化审批…"}
+    {error ? <>{error} <button type="button" onClick={() => void refresh()}>重试</button></> : "正在读取梦笔提案…"}
   </div>;
   const status = data.evening_status;
 
@@ -237,7 +239,7 @@ export function EvolutionPanel({ classId, canEdit, onStatus, onPromptChanged, on
         {canEdit && <div className="evolution-actions">
           <label className="evolution-force"><input type="checkbox" checked={force} onChange={(event) => setForce(event.target.checked)} /> 强制重新复盘</label>
           <button type="button" className="evolution-primary" disabled={busy} onClick={runReflection}>
-            <Sparkles size={15} /> {reflecting ? "正在复盘…" : "立即复盘自省"}
+            <Sparkles size={15} /> {reflecting ? "正在复盘…" : "整理改进线索"}
           </button>
         </div>}
       </div>

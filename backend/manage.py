@@ -120,7 +120,7 @@ def import_data(db, data):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="智能罗盘部署与迁移工具")
+    parser = argparse.ArgumentParser(description="氧气教室部署与迁移工具")
     parser.add_argument(
         "command", choices=["init", "import", "index", "purge", "retention"]
     )

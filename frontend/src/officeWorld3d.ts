@@ -1553,7 +1553,9 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
   // =========================================================================
   // Lit fixtures and a soft wash cast from the recessed ceiling perimeter.
   // =========================================================================
-  box(ceiling, 0, 3.77, 0, fullWidth + 0.19, 0.21, fullDepth + 0.19, 0xf6f3ec, 0.04).material = ceilingFinish;
+  const ceilingUnderside = 3.665;
+  const ceilingThickness = 0.21;
+  box(ceiling, 0, ceilingUnderside + ceilingThickness / 2, 0, fullWidth + 0.19, ceilingThickness, fullDepth + 0.19, 0xf6f3ec, 0.04).material = ceilingFinish;
   for (const z of [room.back + 0.22, room.front - 0.21]) {
     box(ceiling, 0, 3.53, z, fullWidth - 0.15, 0.18, 0.29, 0xf3efe6, 0.03).material = ceilingFinish;
   }
@@ -1583,47 +1585,53 @@ export function buildOfficeWorld(renderer?: T.WebGLRenderer) {
     }
   }
   const fanBlade = new T.Shape();
-  fanBlade.moveTo(0.080, -0.044);
-  fanBlade.bezierCurveTo(0.31, -0.080, 0.54, -0.105, 0.74, -0.080);
-  fanBlade.bezierCurveTo(0.88, -0.066, 0.92, 0.016, 0.77, 0.072);
-  fanBlade.bezierCurveTo(0.57, 0.129, 0.27, 0.098, 0.080, 0.041);
+  fanBlade.moveTo(0.125, -0.038);
+  fanBlade.bezierCurveTo(0.28, -0.072, 0.47, -0.112, 0.60, -0.074);
+  fanBlade.bezierCurveTo(0.69, -0.051, 0.71, 0.038, 0.63, 0.071);
+  fanBlade.bezierCurveTo(0.48, 0.105, 0.28, 0.078, 0.125, 0.038);
   fanBlade.closePath();
   const bladeGeometry = new T.ExtrudeGeometry(fanBlade, {
-    depth: 0.019, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 14,
+    depth: 0.010, bevelEnabled: true, bevelSize: 0.005, bevelThickness: 0.003, bevelSegments: 2, curveSegments: 14,
   });
   bladeGeometry.rotateX(-Math.PI / 2);
+  const fanHeight = 0.58;
+  const fanSpan = 1.35;
+  // Slight overlap with the ceiling hides the seam along the canopy's lip.
+  const fanMountY = ceilingUnderside + 0.006 - fanHeight;
+  const fanHousingColor = 0x53684a;
+  const fanGreenBlade = mat(0xa0b097, 0.62);
   for (const [x, z] of [
     [-4.22, -1.74],
     [1.97, -2.45],
     [-1.85, 2.78],
     [4.48, 2.08],
   ]) {
-    const fan = new T.Group();
-    fan.position.set(x, 0, z);
-    ceiling.add(fan);
-    const sage = 0x758670;
-    cylinder(fan, 0, 3.625, 0, 0.104, 0.099, 0.064, sage, 32, 0.65);
-    cylinder(fan, 0, 3.481, 0, 0.024, 0.026, 0.254, sage, 20, 0.62);
-    cylinder(fan, 0, 3.325, 0, 0.159, 0.145, 0.124, sage, 36, 0.55);
-    for (let blade = 0; blade < 3; blade++) {
-      const woodBlade = new T.Mesh(bladeGeometry, woodFinish);
-      woodBlade.position.y = 3.324;
-      woodBlade.rotation.y = blade * 2 * Math.PI / 3 + 0.33;
-      woodBlade.castShadow = true;
-      fan.add(woodBlade);
+    const fixture = new T.Group();
+    fixture.name = "classroom-ceiling-fan";
+    fixture.position.set(x, fanMountY, z);
+    ceiling.add(fixture);
+    const fallback = new T.Group();
+    fixture.add(fallback);
+    cylinder(fallback, 0, fanHeight - 0.064, 0, 0.137, 0.045, 0.128, fanHousingColor, 32, 0.65);
+    cylinder(fallback, 0, 0.352, 0, 0.030, 0.030, 0.211, fanHousingColor, 20, 0.62);
+    cylinder(fallback, 0, 0.195, 0, 0.045, 0.185, 0.132, fanHousingColor, 36, 0.55);
+    cylinder(fallback, 0, 0.114, 0, 0.185, 0.183, 0.065, fanHousingColor, 36, 0.55);
+    sphere(fallback, 0, 0.065, 0, 0.179, 0.065, 0.179, 0xfffaf0).material = lampGlow;
+    for (let blade = 0; blade < 5; blade++) {
+      const paddle = new T.Mesh(bladeGeometry, blade === 1 || blade === 4 ? fanGreenBlade : woodFinish);
+      paddle.position.y = 0.128;
+      paddle.rotation.y = blade * 2 * Math.PI / 5 + 0.33;
+      paddle.castShadow = true;
+      fallback.add(paddle);
     }
-    const model = new T.Group();
-    model.position.set(x, 3.268, z);
-    ceiling.add(model);
-    mountGlbSlot("prop_ceiling_fan", model, {
-      targetWidth: 1.69,
-      fitHeight: 0.396,
-      fits: ({ x, y, z }) => y > 0.35 && Math.max(x, z) > 1.28 && Math.max(x, z) < 2.12 && Math.min(x, z) > 0.68,
-      placeholders: [fan],
+    mountGlbSlot("prop_ceiling_fan", fixture, {
+      targetWidth: fanSpan,
+      fitHeight: fanHeight,
+      fits: ({ x, y, z }) => y > fanHeight - 0.005 && Math.min(x, z) > fanSpan * 0.86,
+      placeholders: [fallback],
       signal: glbAbort.signal,
       onMounted: markShadowDirty,
     });
-    cylinder(ceiling, x, 3.253, z, 0.118, 0.112, 0.041, 0xfbf1de, 36).material = lampGlow;
   }
   for (const [x, z] of [
     [-2.49, -2.91],

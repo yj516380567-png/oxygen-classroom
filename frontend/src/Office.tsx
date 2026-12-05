@@ -53,6 +53,7 @@ import { Dialog, OxygenBrandLockup } from "./visuals";
 import { LearningMethodsDetails, TeacherGuidanceDetails } from "./LearningStory";
 import "./office.css";
 import { SpaceDataDialog, SpaceShortcuts } from "./OfficeSpaceData";
+import type { OrienteeringRealMoment } from "./OrienteeringHud";
 import {
   defaultLightingMood,
   officePartnerFor,
@@ -261,6 +262,8 @@ export function OfficeWorkbench({
   });
   const [eveningOpen, setEveningOpen] = useState(false);
   const [eveningError, setEveningError] = useState("");
+  const [dreamOutcome, setDreamOutcome] = useState<{ text: string; error?: boolean }>();
+  const dreamRequest = useRef<AbortController | null>(null);
   const [reflecting, setReflecting] = useState(false);
   const [reflectionHandoffs, setReflectionHandoffs] = useState<Handoff[]>([]);
   const eveningRequest = useRef<AbortController | null>(null);
@@ -274,6 +277,8 @@ export function OfficeWorkbench({
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsTab, setInsightsTab] = useState<"heatmap" | "social">("heatmap");
   const [parentTourOpen, setParentTourOpen] = useState(false);
+  const vrHeadOffsetRef = useRef({ yaw: 0, pitch: 0 });
+  const vrPoseHandlerRef = useRef<((pose: { dYaw: number; dPitch: number }) => void) | null>(null);
   const [activeFeltWall, setActiveFeltWall] = useState<"right" | "left">("right");
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [placingPin, setPlacingPin] = useState<GhostPinDraft | null>(null);
@@ -525,6 +530,12 @@ export function OfficeWorkbench({
   const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   const [feedback, setFeedback] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
+  const [orienteeringState, setOrienteeringState] = useState<{
+    active: boolean;
+    returnToTour: boolean;
+    childName: string;
+    realMoment: OrienteeringRealMoment | null;
+  }>({ active: false, returnToTour: false, childName: "", realMoment: null });
   const [recording, setRecording] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -671,14 +682,24 @@ export function OfficeWorkbench({
     setEveningOpen(false);
     setReflecting(false);
     setReflectionHandoffs([]);
+    setDreamOutcome(undefined);
     refreshEvening();
-    return () => eveningRequest.current?.abort();
+    return () => {
+      eveningRequest.current?.abort();
+      dreamRequest.current?.abort();
+      dreamRequest.current = null;
+    };
   }, [classId]);
 
   async function startEveningReflection() {
+    if (dreamRequest.current) return;
+    const controller = new AbortController();
+    dreamRequest.current = controller;
     setReflecting(true);
+    setDreamOutcome({ text: "正在整理今晚的线索…" });
     try {
-      const result = await reflectSkills(classId, "evening");
+      const result = await reflectSkills(classId, "evening", false, controller.signal);
+      if (controller.signal.aborted) return;
       eveningRequest.current?.abort();
       onEveningStatus(result.evening_status);
       if (result.created_count) {
@@ -687,11 +708,14 @@ export function OfficeWorkbench({
           id: `reflection-${at.getTime()}-${source}`, source, target: "review", business_id: "reflection", at: at.toISOString(),
         })));
       }
-      notice(reflectionMessage(result), result.errors.length > 0 && !result.created_count);
+      setDreamOutcome({ text: reflectionMessage(result), error: result.errors.length > 0 });
     } catch (issue) {
-      notice((issue as Error).message, true);
+      if (!controller.signal.aborted) setDreamOutcome({ text: (issue as Error).message, error: true });
     } finally {
-      setReflecting(false);
+      if (dreamRequest.current === controller) {
+        dreamRequest.current = null;
+        setReflecting(false);
+      }
     }
   }
 
@@ -1454,27 +1478,30 @@ export function OfficeWorkbench({
   const LightIcon = lightingMeta[lighting].icon;
   const displayClass = className || "当前班级";
   const eveningBanner = eveningOpen && lighting === "evening" && (
-    <section className="evening-reflection" aria-label="傍晚自省">
+    <section className="evening-reflection" aria-label="梦笔">
       <div className="evening-reflection-content">
-        <strong><Moon size={16} /> 傍晚自省</strong>
+        <strong><Moon size={16} /> 伙伴入梦了</strong>
         {eveningStatus
           ? <><small>近 {eveningStatus.recent_days} 天 · {eveningStatus.new_signal_count} 条新信号</small>
             <EvolutionCounts status={eveningStatus} compact /></>
           : <small role="status">{eveningError || "正在汇总近期校正…"}</small>}
+        {dreamOutcome && <p className="dream-outcome" role={dreamOutcome.error ? "alert" : "status"}>{dreamOutcome.text}</p>}
       </div>
       <div className="evolution-actions">
         {eveningError && <button type="button" className="evolution-quiet" onClick={refreshEvening}>刷新统计</button>}
         {canEdit && <button type="button" className="evolution-primary" onClick={() => void startEveningReflection()}
-          disabled={reflecting || !eveningStatus?.has_new_signals}>{reflecting ? "正在复盘…" : "开始今晚复盘"}</button>}
-        <button type="button" className="evolution-quiet" onClick={() => openAgentHub("evolution")}>去审批 ({eveningStatus?.pending_proposals ?? 0})</button>
+          disabled={reflecting}>{reflecting ? "正在整理…" : dreamOutcome?.error ? "重试" : "看看今晚的梦"}</button>}
+        <button type="button" className="evolution-quiet" onClick={() => openAgentHub("evolution")}>查看提案 ({eveningStatus?.pending_proposals ?? 0})</button>
         <button type="button" className="evolution-quiet" onClick={() => setEveningOpen(false)}>暂不</button>
       </div>
     </section>
   );
 
+  const immersiveOverlay = parentTourOpen || orienteeringState.active;
+
   return (
     <div
-      className={`miya-office ${reduced ? "reduced" : ""} ${sceneMode ? "scene-mode" : ""} ${dock ? `dock-${dock}` : ""} ${placingPin ? "placing-pin" : ""} ${layoutEditMode ? "editing-layout" : ""}`}
+      className={`miya-office ${reduced ? "reduced" : ""} ${sceneMode ? "scene-mode" : ""} ${dock ? `dock-${dock}` : ""} ${placingPin ? "placing-pin" : ""} ${layoutEditMode ? "editing-layout" : ""} ${immersiveOverlay ? "vr-tour-active" : ""} ${orienteeringState.active ? "orienteering-active" : ""}`}
     >
       <header className="office-header">
         <div className="office-brand">
@@ -1545,7 +1572,7 @@ export function OfficeWorkbench({
               type="button"
               className={`office-view-pill ${agentHubOpen ? "primary-soft" : ""}`}
               onClick={() => openAgentHub("chat")}
-              title="伙伴对话、岗位配置、进化审批和调用记录"
+              title="伙伴对话、岗位配置、梦笔提案和调用记录"
               aria-label="智能体中枢"
             >
               <Sparkles size={14} />
@@ -1568,11 +1595,11 @@ export function OfficeWorkbench({
                   return !v;
                 });
               }}
-              title="听班主任讲孩子在园的故事"
-              aria-label="家长伴游"
+              title="围绕已确认的观察和 AI 导览对话"
+              aria-label="家长漫游"
             >
               <Volume2 size={14} />
-              <span>家长伴游</span>
+              <span>家长漫游</span>
             </button>
           )}
 
@@ -1911,6 +1938,9 @@ export function OfficeWorkbench({
                   handoffs={sceneHandoffs}
                   reduced={reduced}
                   connected={connected}
+                  vrTour={parentTourOpen}
+                  vrHeadOffsetRef={vrHeadOffsetRef}
+                  onVrPose={(pose) => vrPoseHandlerRef.current?.(pose)}
                   blocked={!placingPin && !layoutEditMode && !!(dock || tableActionOpen || activeTask || feedback || space || toolsOpen || lensMenuOpen || commandOpen || parentCoachOpen || agentHubOpen)}
                   pending={state.pending}
                   lighting={lighting}
@@ -1943,6 +1973,19 @@ export function OfficeWorkbench({
                   onSelect={selectRole}
                   onSpaceSelect={selectSpace}
                   onDropFiles={handleDropFiles}
+                  orienteeringActive={orienteeringState.active}
+                  orienteeringChildName={orienteeringState.childName}
+                  orienteeringRealMoment={orienteeringState.realMoment}
+                  onOrienteeringChange={(next) => {
+                    if (next) {
+                      setDock(null);
+                      setOrienteeringState((cur) => ({ ...cur, active: true }));
+                    } else {
+                      const shouldReturn = orienteeringState.returnToTour;
+                      setOrienteeringState({ active: false, returnToTour: false, childName: "", realMoment: null });
+                      if (shouldReturn) setParentTourOpen(true);
+                    }
+                  }}
                 />
               </Suspense>
             )}
@@ -2440,7 +2483,7 @@ export function OfficeWorkbench({
         )}
       </div>
 
-      {sceneMode && !parentTourOpen && !insightsOpen && (
+      {sceneMode && !immersiveOverlay && !insightsOpen && (
         <nav className="scene-bottom-tools" aria-label="教室快捷操作">
           <button
             className={dock === "compose" ? "active" : ""}
@@ -2526,7 +2569,7 @@ export function OfficeWorkbench({
       )}
 
       {/* Active Lens Pill (auto-shifts left when right SpatialInsightsDrawer is open so zero overlap!) */}
-      {sceneMode && lens !== "none" && !placingPin && !layoutEditMode && !parentTourOpen && (
+      {sceneMode && lens !== "none" && !placingPin && !layoutEditMode && !immersiveOverlay && (
         <div
           className="spatial-lens-pill"
           role="status"
@@ -2726,7 +2769,7 @@ export function OfficeWorkbench({
         </div>
       )}
 
-      {sceneMode && !dock && !layoutEditMode && (readyBatch || readyTask) && (
+      {sceneMode && !dock && !layoutEditMode && !immersiveOverlay && (readyBatch || readyTask) && (
         <button
           className="office-ready-result"
           onClick={() => (readyBatch ? onBatch(readyBatch.id) : setActiveTask(readyTask!.id))}
@@ -2919,11 +2962,12 @@ export function OfficeWorkbench({
             <LearningMethodsDetails references={active.result.method_references} />
             {active.result.daily && (
               <>
-                <h3>从教师原话提取的草稿</h3>
+                <h3>生活观察日志草稿</h3>
+                {active.result.daily.summary && <p>{active.result.daily.summary.present} 名拟到园 · {active.result.daily.summary.absent} 名缺勤</p>}
                 {active.result.daily.updates.map((u: any) => (
                   <article key={u.child_id}>
                     <h4>{u.name}</h4>
-                    <p>原话：{u.evidence}</p>
+                    {u.evidence && <p>原话：{u.evidence}</p>}
                     <dl className="office-life-fields">
                       {lifeFields(u.fields).map(([label, value]) => (
                         <div key={label}>
@@ -2940,6 +2984,7 @@ export function OfficeWorkbench({
                           : u.attendance === "absent"
                             ? "缺勤"
                             : "待确认"}
+                        {u.attendance_source === "default" && " · 未报告缺勤，待核对"}
                       </p>
                     )}
                     <p>
@@ -3035,7 +3080,8 @@ export function OfficeWorkbench({
             {canEdit && active.status === "review" && instructionEdit === null && (
               <button
                 className="button primary"
-                disabled={busy || deleteVersion !== null}
+                disabled={busy || deleteVersion !== null || (active.capability === "daily" &&
+                  active.result.daily?.class_log && (!!active.result.daily.questions.length || !active.result.daily.updates.length))}
                 onClick={() => approve(active)}
               >
                 <Check size={16} /> 确认采用本次结果
@@ -3063,13 +3109,18 @@ export function OfficeWorkbench({
 
       <ParentTourOverlay
         open={parentTourOpen}
-        teacherName={teacher}
         childrenList={children}
-        observations={observations}
         onClose={() => setParentTourOpen(false)}
         onFocusStop={(t) => triggerCameraFocus(t)}
         onOpenPocketWorld={onPocketWorld}
         onOpenObservation={onObservation}
+        onStartOrienteering={({ childName, realMoment }) => {
+          setParentTourOpen(false);
+          setDock(null);
+          setOrienteeringState({ active: true, returnToTour: true, childName, realMoment });
+        }}
+        vrHeadOffsetRef={vrHeadOffsetRef}
+        vrPoseHandlerRef={vrPoseHandlerRef}
       />
 
       {feedback && (

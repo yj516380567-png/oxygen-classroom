@@ -109,19 +109,16 @@ def face_model(path, model_hash):
 def features(image):
     import cv2
     import numpy as np
-    from .batch_vision import engines
+    from .batch_vision import detect_faces
     config = settings()
     image = image.convert('RGB')
     image.thumbnail((1280,1280))
     pixels = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
     width,height = image.size
     with _model_lock:
-        detector = engines()[1]
         model = face_model(model_path(),config.face_model_sha256)
-        detector.setInputSize((width,height))
-        _, faces = detector.detect(pixels)
         result=[]
-        for face in faces if faces is not None else ():
+        for face in detect_faces(pixels):
             x,y,w,h = face[:4]
             if min(w,h)<40 or float(face[-1])<0.85:
                 continue

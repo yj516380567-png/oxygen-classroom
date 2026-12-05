@@ -406,6 +406,85 @@ def test_extraction_proposes_then_applies_only_confirmed_fields(miya, monkeypatc
     assert first["attendance"] == "unconfirmed"
 
 
+def test_class_log_scopes_other_children_then_previews_original_word(miya, monkeypatch):
+    from app.agent_runtime import context
+    from app.daily_routes import EXTRACTION_SCHEMA
+
+    def no_dingtalk(*args, **kwargs):
+        pytest.fail('Log drafting and Word preview must not call DingTalk')
+
+    monkeypatch.setattr(dingtalk_bridge, 'run_dws', no_dingtalk)
+    monkeypatch.setattr('app.daily_routes.run_dws', no_dingtalk)
+    with SessionLocal() as db:
+        db.add(Child(id='miya-test-2', class_id=CLASS_ID, code='03', name='测试幼儿2', consent=True))
+        db.commit()
+
+    def change(field, value, quote):
+        return {'field': field, 'value': value, 'evidence': quote}
+
+    def extract_with_skill(_model, messages, **kwargs):
+        assert 'miya-daily-log' in messages[0]['content'] and 'group_updates' in messages[0]['content']
+        assert kwargs['schema'] is EXTRACTION_SCHEMA
+        assert context.get()['role'] == 'daily' and context.get()['ephemeral_override']
+        assert '测试幼儿' not in messages[1]['content']
+        timed = '晨检' in messages[1]['content']
+        temperature = '晨检39.5度' if timed else '39.5度'
+        return {'updates': [
+            {'code': '01', 'evidence': f'幼儿01发烧了，{temperature}', 'attendance': None,
+             'changes': [change('health', ['其他'], '幼儿01发烧了'),
+                         change('health_other', '发烧', '幼儿01发烧了'),
+                         change('temperature_morning', '39.5', temperature),
+                         change('stool_count', 0, '大便他没拉')], 'notes': ''},
+            {'code': '03', 'evidence': '幼儿03今天请假', 'attendance': 'absent', 'changes': [], 'notes': ''},
+        ], 'group_updates': [
+            {'scope': 'all', 'except_codes': [], 'evidence': '每个小朋友都正常', 'attendance': None,
+             'changes': [change('health', ['正常'], '每个小朋友都正常')]},
+            {'scope': 'others', 'except_codes': ['01'], 'evidence': '其他小朋友都拉了2次', 'attendance': None,
+             'changes': [change('stool_count', 2, '其他小朋友都拉了2次')]},
+        ], 'questions': []}
+
+    monkeypatch.setattr('app.daily_routes.chat', extract_with_skill)
+    text = '每个小朋友都正常，但是测试幼儿0发烧了，39.5度。其他小朋友都是正常的。大便他没拉，其他小朋友都拉了2次。测试幼儿2今天请假。'
+    payload = {'class_id': CLASS_ID, 'day': DAY, 'text': text, 'class_log': True}
+    initial = miya.post('/api/daily/extract', json=payload)
+    assert initial.status_code == 200, initial.text
+    pending = initial.json()
+    assert pending['summary'] == {'present': 2, 'absent': 1}
+    assert len(pending['questions']) == 1 and '39.5' in pending['questions'][0]
+    first, second, absent = pending['updates']
+    assert first['fields'] == {'health': ['其他'], 'health_other': '发烧', 'stool_count': 0}
+    assert second['fields'] == {'health': ['正常'], 'stool_count': 2}
+    assert absent['fields'] == {} and absent['attendance'] == 'absent'
+    blocked = miya.post(f"/api/daily/extractions/{pending['extraction_id']}/apply", json={'versions': pending['versions']})
+    assert blocked.status_code == 422
+    rows = miya.get(f'/api/daily/records?class_id={CLASS_ID}&day={DAY}').json()
+    assert all(row['version'] == 0 for row in rows)
+
+    payload['text'] = text.replace('39.5度', '晨检39.5度')
+    extracted = miya.post('/api/daily/extract', json=payload)
+    assert extracted.status_code == 200, extracted.text
+    draft = extracted.json()
+    assert not draft['questions']
+    assert draft['updates'][0]['preview_fields']['temperature_morning'] == '39.5'
+    assert draft['updates'][0]['attendance_source'] == 'default'
+    assert set(draft['updates'][0]['prefills']) == {'temperature_noon'}
+    assert set(draft['updates'][1]['prefills']) == {'temperature_morning', 'temperature_noon'}
+    applied = miya.post(f"/api/daily/extractions/{draft['extraction_id']}/apply", json={'versions': draft['versions']})
+    assert applied.status_code == 200, applied.text
+    first, second, absent = applied.json()
+    assert (first['attendance'], second['attendance'], absent['attendance']) == ('present', 'present', 'absent')
+    assert first['fields']['temperature_morning'] == '39.5'
+    assert first['fields']['temperature_noon'] == '' and first['measurements']['temperature_noon'] == 'pending'
+    assert second['fields']['stool_count'] == 2 and second['fields']['temperature_morning'] == ''
+    batch = generate(miya)
+    assert len(batch['snapshot']['documents']) == 2 and batch['snapshot']['absent'] == ['测试幼儿2']
+    document = miya.get(batch['snapshot']['documents'][0]['url'])
+    assert document.status_code == 200
+    with ZipFile(io.BytesIO(document.content)) as package:
+        text = package.read('word/document.xml').decode()
+        assert '39.5' in text and text.count('<w:tbl>') == 1
+
+
 def test_moonshot_parameters_and_incomplete_output(monkeypatch):
     config = settings()
     monkeypatch.setattr(config, "text_provider", "moonshot")

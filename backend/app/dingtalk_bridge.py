@@ -297,6 +297,8 @@ def verify_guardians(db, teacher, class_id):
     roster = roster_members(data)
     roster_user_ids = {member["userId"] for member in roster}
     roster_names = {member["name"] for member in roster if member["name"]}
+    from .family_books import remember_verified_guardian
+
     verified = 0
     for binding in db.query(GuardianBinding).filter_by(class_id=class_id, enabled=True):
         row = (
@@ -306,15 +308,16 @@ def verify_guardians(db, teacher, class_id):
         )
         if row:
             db.delete(row)
-        if binding.name not in roster_names:
-            continue
-        accounts = resolve_guardian(teacher.id, binding.name, connection.profile)
-        matched = any(
-            account["openDingTalkId"] == binding.recipient_id
-            and account["userId"] in roster_user_ids
-            for account in accounts
-        )
-        if matched:
+        matches = set()
+        if binding.name in roster_names:
+            accounts = resolve_guardian(teacher.id, binding.name, connection.profile)
+            matches = {
+                account["userId"] for account in accounts
+                if account["openDingTalkId"] == binding.recipient_id and account["userId"] in roster_user_ids
+            }
+        account_id = next(iter(matches)) if len(matches) == 1 else ""
+        remember_verified_guardian(db, binding, account_id)
+        if account_id:
             db.add(
                 GuardianVerification(
                     teacher_id=teacher.id,

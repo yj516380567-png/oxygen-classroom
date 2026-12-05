@@ -474,9 +474,10 @@ def generate_item(db, batch, item, save_checkpoint, selection=None):
         method_roles = ('recognize', 'respond') if role == 'guidance' else (role,)
         if 'historical_context' in payload:
             prompt += '\n历史参考仅用于提供建议背景。本次行为、对白和发展判断须由本次证据支持。'
-        extra_notes = [custom_prompts[m] for m in method_roles if custom_prompts.get(m)]
+        extra_notes = list(dict.fromkeys(custom_prompts[m] for m in method_roles if custom_prompts.get(m)))
         if extra_notes:
-            prompt += '\n\n【本班教师自定义补充要求（须严格遵守上述证据与 JSON 格式规范）】：\n' + '\n'.join(extra_notes)
+            skill_block = '【绑定 Skill 规范与本班教研要求（须严格遵守证据、罗盘1-3条真实映射与 JSON 格式规范）】：\n' + '\n'.join(extra_notes)
+            prompt = skill_block + '\n\n' + prompt
         payload = {**payload, 'method_notes': {name: methods[name] for name in method_roles}}
         if video_evidence:
             prompt += '\n\n' + VIDEO_WRITING[role]

@@ -44,7 +44,6 @@ export function OxygenWordmark({ height = 20 }: { height?: number }) {
   );
 }
 
-/** Unified Option-A Brand Lockup: Geometric O₂ Emblem + Q-rounded 氧气教室 + hairline OPC pill + ONE PERSON CLASS */
 export function OxygenBrandLockup({
   variant = "topbar",
   classPill,
@@ -57,13 +56,7 @@ export function OxygenBrandLockup({
   return (
     <span className={`o2-lockup o2-lockup-${variant}`}>
       <CompassMark size={markSize} />
-      <span className="o2-lockup-type">
-        <span className="o2-lockup-top">
-          <OxygenWordmark height={wordHeight} />
-          <em className="o2-opc-pill">OPC</em>
-        </span>
-        <small className="o2-lockup-sub">ONE PERSON CLASS</small>
-      </span>
+      <OxygenWordmark height={wordHeight} />
       {classPill && (
         <>
           <i className="o2-lockup-sep" aria-hidden="true" />

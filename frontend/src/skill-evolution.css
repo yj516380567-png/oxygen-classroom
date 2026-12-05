@@ -153,3 +153,6 @@
 .evolution-diff .diff-remove { background: #fbe8e4; color: #912e25; }
 .evolution-history > section, .evolution-history > p { margin-top: 9px; }
 .evolution-revision { margin: 6px 0; padding: 7px 9px; border: 1px solid #e4e5da; border-radius: 7px; }
+
+.dream-outcome { flex-basis: 100%; margin: 0; font-size: 12px; }
+.dream-outcome[role="alert"] { color: #92392b; }

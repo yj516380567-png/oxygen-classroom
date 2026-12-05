@@ -17,6 +17,7 @@ import {
   Flower2,
   HeartHandshake,
   HelpCircle,
+  Images,
   LayoutDashboard,
   Leaf,
   Loader2,
@@ -69,10 +70,12 @@ import type { Handoff } from "./officeData";
 import { ResponsiveCare, type MemoryRef } from "./ResponsiveCare";
 import { ChildArchive, GrowthHandbook, type GrowthSource } from "./GrowthHandbook";
 import { WorkspaceTool, WorkspaceToolPanel } from "./WorkspaceTools";
+import { DemoRehearsalBar, syncBucket, SyncStatusBadge, type DemoRehearsalState } from "./SyncStatus";
 import type { EveningStatus } from "./SkillEvolution";
 import { ParentCoachModal } from "./ParentCoachModal";
+import { ChildAlbums } from "./ChildAlbums";
 
-const ChildPocketWorld = lazy(() => import("./ChildPocketWorld"));
+const GrowthBookWorkspace = lazy(() => import("./GrowthBookWorkspace"));
 
 type Page =
   | "office"
@@ -80,6 +83,7 @@ type Page =
   | "daily"
   | "care"
   | "growth"
+  | "albums"
   | "logs"
   | "home"
   | "records"
@@ -97,6 +101,7 @@ const pages = [
 
   },
   { id: "growth", name: "成长手册", icon: BookOpen },
+  { id: "albums", name: "幼儿相册", icon: Images },
   { id: "logs", name: "家园日志", icon: FileText },
   { id: "records", name: "观察记录", icon: BookOpen },
   { id: "compass", name: "成长罗盘", icon: Compass },
@@ -109,7 +114,7 @@ export default function App() {
   const [classId, setClassId] = useState("");
   const [page, setPage] = useState<Page>(() => {
     const view = new URLSearchParams(window.location.search).get("view");
-    return view === "overview" || view === "care" || view === "growth" || view === "records" || view === "research" ? view : "office";
+    return view === "overview" || view === "care" || view === "growth" || view === "records" || view === "research" || (view === "albums" && !submissionView) ? view : "office";
   });
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [children, setChildren] = useState<Child[]>([]);
@@ -117,6 +122,8 @@ export default function App() {
   const [days, setDays] = useState(7);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [syncFilter, setSyncFilter] = useState<"all" | "local" | "pending" | "uncertain" | "synced" | "failed">("all");
+  const [obsRehearsal, setObsRehearsal] = useState<DemoRehearsalState | null>(null);
   const [selectedChild, setSelectedChild] = useState("all");
   const [selectedSector, setSelectedSector] = useState(0);
   const [activeBatch, setActiveBatch] = useState<string | null>(() =>
@@ -256,7 +263,7 @@ export default function App() {
           const dd = await import("dingtalk-jsapi");
           const code = await new Promise<string>((resolve, reject) => {
             const timer = setTimeout(
-              () => reject(new Error("请从学校钉钉工作台打开智能罗盘")),
+              () => reject(new Error("请从学校钉钉工作台打开氧气教室")),
               12000,
             );
             dd.ready(() => {
@@ -289,6 +296,20 @@ export default function App() {
     bootstrap();
   }, []);
   const loadSeq = useRef(0);
+  async function refreshDemoSyncState(targetClass = classId) {
+    if (!targetClass || config?.mode !== "demo") {
+      setObsRehearsal(null);
+      return;
+    }
+    try {
+      const state = await api<{ demo_rehearsal?: DemoRehearsalState | null }>(
+        `/table-sync?class_id=${encodeURIComponent(targetClass)}`,
+      );
+      setObsRehearsal(state.demo_rehearsal || null);
+    } catch {
+      // Ignore optional demo rehearsal preview errors
+    }
+  }
   async function load() {
     if (!classId) return;
     const seq = ++loadSeq.current;
@@ -303,6 +324,7 @@ export default function App() {
       setDashboard(data);
       setChildren(roster);
       setObservations(presentationData(records));
+      void refreshDemoSyncState(targetClass);
     } catch (issue) {
       if (loadSeq.current !== seq) return;
       notice((issue as Error).message, true);
@@ -313,6 +335,7 @@ export default function App() {
     setPocketChildId(null);
     setWorkspaceTool(null);
     setExtraHandoffs([]);
+    setSyncFilter("all");
   }, [classId]);
   useEffect(() => {
     load();
@@ -327,6 +350,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
   }
   const currentPage = pages.find((entry) => entry.id === page) || pages[0];
+  const canUseAlbums = !submissionView && !!user && ["admin", "teacher", "reviewer"].includes(user.role);
   const activeClassName =
     user?.classes.find((room) => room.id === classId)?.name ||
     user?.classes[0]?.name ||
@@ -337,6 +361,9 @@ export default function App() {
         (filter === "pending"
           ? row.stage !== "confirmed"
           : row.stage === filter)) &&
+      (syncFilter === "all" ||
+        (row.stage === "confirmed" &&
+          syncBucket(row.table_sync_detail?.status || row.table_sync) === syncFilter)) &&
       (!query ||
         `${row.title}${row.child_name}${row.notes}${row.activity}`.includes(
           query,
@@ -424,9 +451,14 @@ export default function App() {
             <h3>{row.title}</h3>
             {row.provenance.source_observation_id&&<span className="tag green">关联新稿</span>}
             {!compact && (
-              <Tag color={row.stage === "confirmed" ? "green" : "amber"}>
-                {stageLabels[row.stage]}
-              </Tag>
+              <>
+                <Tag color={row.stage === "confirmed" ? "green" : "amber"}>
+                  {stageLabels[row.stage]}
+                </Tag>
+                {row.stage === "confirmed" && !submissionView && (row.table_sync_detail || row.table_sync) && (
+                  <SyncStatusBadge detail={row.table_sync_detail} status={row.table_sync} compact />
+                )}
+              </>
             )}
           </div>
           <p>
@@ -486,7 +518,7 @@ export default function App() {
           <OxygenBrandLockup variant="sidebar" />
         </button>
         <div className="workspace-label">
-          一人教室工作台<span>{activeClassName}</span>
+          教师工作台<span>{activeClassName}</span>
         </div>
         <nav aria-label="主要导航">
           <div className="sidebar-nav-group">
@@ -506,6 +538,7 @@ export default function App() {
                 match: (p: Page) => p === "records" || p === "compass" || p === "research" || p === "home" || p === "overview",
               },
               { id: "growth" as Page, name: "幼儿成长册", icon: Sprout, match: (p: Page) => p === "growth" },
+              ...(canUseAlbums ? [{ id: "albums" as Page, name: "幼儿相册", icon: Images, match: (p: Page) => p === "albums" }] : []),
             ].map((item) => {
               const Icon = item.icon;
               const isActive = item.match(page);
@@ -771,6 +804,7 @@ export default function App() {
                     daily: "从今天的生活记录与温柔照护开始，陪伴每一位孩子。",
                     care: "用一日生活中的真实问题练习回应，记录成人做法与幼儿反应。",
                     growth: "翻阅每个孩子的成长故事书，或整理月度与学期成长手册。",
+                    albums: "每段视频为每名幼儿保留一张代表画面和一张可用的人脸截帧。",
                     logs: "核对今日生活实录并整理家园日志，发给对应家长。",
                     records: "留住真实发生的学习，让专业判断与家园对话有迹可循。",
                     compass: "循着六个方向，看见孩子独特的成长轨迹。",
@@ -809,6 +843,9 @@ export default function App() {
               )}
             </div>
             <div className="page-header-action">
+              {page === "growth" && canUseAlbums && <button type="button" className="button" onClick={() => navigate("albums")}>
+                <Images size={16} /> 幼儿相册
+              </button>}
               {page === "growth" && children.some((c) => c.consent && !c.withdrawn) && (
                 <button
                   type="button"
@@ -820,10 +857,10 @@ export default function App() {
                     if (target) setPocketChildId(target.id);
                   }}
                 >
-                  <Sprout size={15} /> 打开家长阅读版成长书
+                  <Sprout size={15} /> 打开成长书
                 </button>
               )}
-              {page !== "care" && page !== "growth" && <AddButton onClick={() => setNewRecord(true)} />}
+              {page !== "care" && page !== "growth" && page !== "albums" && <AddButton onClick={() => setNewRecord(true)} />}
             </div>
           </div>
           {page === "office" && <OfficeWorkbench classId={classId} className={activeClassName} children={children} observations={observations} teacher={user.name}
@@ -841,8 +878,15 @@ export default function App() {
             onBatch={id => {setActiveBatch(id);setNewRecord(true);}} onObservation={openObservation} onResearchSource={openResearchSource} onChanged={load} notice={notice}/>}
           {page !== "office" && <div key={page} className="page-stage">
           {page === "overview" && <ApplicationOverview classId={classId} onOpen={openObservation} onRecord={() => setNewRecord(true)} />}
+          {page === "albums" && (canUseAlbums ? <ChildAlbums key={classId} classId={classId} notice={notice}
+            covered={newRecord || workspaceTool?.kind === "data"}
+            onUpload={() => { setActiveBatch(null); setNewRecord(true); }}
+            onIdentity={() => setWorkspaceTool({ kind: "data" })}
+            onSource={(source, id) => { if (source === "batch") { setActiveBatch(id); setNewRecord(true); } else openObservation(id); }} />
+            : <p>相册向有编辑权限的本班教师开放。</p>)}
           {page === "care" && <ResponsiveCare key={classId+":"+(careTarget||"")} classId={classId} children={children} initialRecord={careTarget} onSource={openMemory} originals={config.original_media_class_id===classId}
             canEdit={!submissionView && ["teacher","reviewer","admin"].includes(user.role)} admin={user.role==="admin" && !submissionView}
+            onOpenSyncPanel={() => setWorkspaceTool({ kind: "data", dataTab: "table-sync" })}
             onJumpDaily={() => navigate("daily")}
             onJumpGrowth={() => navigate("growth")}
             onJump3D={() => { setOfficeFocus({ target: "felt", nonce: Date.now() }); navigate("office"); }}/> }
@@ -1065,7 +1109,10 @@ export default function App() {
                     <button
                       key={value}
                       className={filter === value ? "active" : ""}
-                      onClick={() => setFilter(value)}
+                      onClick={() => {
+                        setFilter(value);
+                        if (value === "pending") setSyncFilter("all");
+                      }}
                     >
                       {label}
                       {value === "pending" && <span>{dashboard.pending}</span>}
@@ -1074,6 +1121,87 @@ export default function App() {
                 </div>
                 <span className="muted">共{filteredRecords.length}条</span>
               </div>
+              {!submissionView && (
+                <DemoRehearsalBar
+                  classId={classId}
+                  rehearsal={obsRehearsal}
+                  focusKind="observation"
+                  onChanged={async () => {
+                    await load();
+                    await refreshDemoSyncState();
+                  }}
+                  notice={notice}
+                  onOpenSyncPanel={() => setWorkspaceTool({ kind: "data", dataTab: "table-sync" })}
+                />
+              )}
+              {!submissionView && (() => {
+                const confirmed = observations.filter((r) => r.stage === "confirmed");
+                if (!confirmed.length) return null;
+                const counts = { local: 0, pending: 0, uncertain: 0, synced: 0, failed: 0 };
+                for (const r of confirmed) {
+                  const b = syncBucket(r.table_sync_detail?.status || r.table_sync);
+                  if (b in counts) counts[b as keyof typeof counts] += 1;
+                }
+                return (
+                  <div className="sync-summary-bar" aria-label="历史观察钉钉同步状态筛选">
+                    <div className="sync-summary-filters">
+                      <span className="muted">历史观察钉钉入表：</span>
+                      <button
+                        type="button"
+                        className={`sync-filter-pill ${syncFilter === "all" ? "active" : ""}`}
+                        onClick={() => setSyncFilter("all")}
+                      >
+                        全部已审核 <b>{confirmed.length}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className={`sync-filter-pill ${syncFilter === "local" ? "active" : ""}`}
+                        onClick={() => { setFilter("confirmed"); setSyncFilter("local"); }}
+                      >
+                        仅本地未入表 <b>{counts.local}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className={`sync-filter-pill ${syncFilter === "pending" ? "active" : ""}`}
+                        onClick={() => { setFilter("confirmed"); setSyncFilter("pending"); }}
+                      >
+                        待同步 <b>{counts.pending}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className={`sync-filter-pill ${syncFilter === "uncertain" ? "active" : ""}`}
+                        onClick={() => { setFilter("confirmed"); setSyncFilter("uncertain"); }}
+                      >
+                        远端待核实 <b>{counts.uncertain}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className={`sync-filter-pill ${syncFilter === "synced" ? "active" : ""}`}
+                        onClick={() => { setFilter("confirmed"); setSyncFilter("synced"); }}
+                      >
+                        已入钉钉表 <b>{counts.synced}</b>
+                      </button>
+                      {counts.failed > 0 && (
+                        <button
+                          type="button"
+                          className={`sync-filter-pill ${syncFilter === "failed" ? "active" : ""}`}
+                          onClick={() => { setFilter("confirmed"); setSyncFilter("failed"); }}
+                        >
+                          同步未完成 <b>{counts.failed}</b>
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="button small"
+                      onClick={() => setWorkspaceTool({ kind: "data", dataTab: "table-sync" })}
+                    >
+                      <Database size={13} />
+                      钉钉同步管理
+                    </button>
+                  </div>
+                );
+              })()}
               {["teacher","reviewer","admin"].includes(user.role) && bulkRecords.controls}
               {filteredRecords.length ? (
                 filteredRecords.map((row, index) => <div className="bulk-row" key={row.id}>
@@ -1081,9 +1209,9 @@ export default function App() {
                 </div>)
               ) : (
                 <Empty
-                  title="这里还没有观察记录"
-                  text="记录一段真实发生的游戏或互动，成长故事从这里开始。"
-                  action={<AddButton onClick={() => setNewRecord(true)} />}
+                  title={syncFilter !== "all" ? "当前同步状态下暂无观察记录" : "这里还没有观察记录"}
+                  text={syncFilter !== "all" ? "可以切换上方同步状态筛选查看其他历史观察，或点「钉钉同步管理」查看明细。" : "记录一段真实发生的游戏或互动，成长故事从这里开始。"}
+                  action={syncFilter !== "all" ? <button className="button" onClick={() => setSyncFilter("all")}>查看全部已审核</button> : <AddButton onClick={() => setNewRecord(true)} />}
                 />
               )}
             </section>
@@ -1326,11 +1454,9 @@ export default function App() {
           <footer className="main-footer">
             <span>
               <CompassMark size={18} />
-              氧气教室 · OPC 一人教室工作台
+              氧气教室
             </span>
             <span>
-              ONE PERSON CLASS
-              <i />
               从“制氧”到“育氧”
             </span>
           </footer>
@@ -1389,6 +1515,7 @@ export default function App() {
           onChanged={load}
           notice={notice}
           onRegenerate={(batchId) => {setDetail(null);setActiveBatch(batchId);setNewRecord(true);}}
+          onOpenSyncPanel={() => setWorkspaceTool({ kind: "data", dataTab: "table-sync" })}
         />
       )}
       {archiveChild && children.some((child) => child.id === archiveChild && child.class_id === classId) && (
@@ -1412,9 +1539,10 @@ export default function App() {
             </div>
           }
         >
-          <ChildPocketWorld
+          <GrowthBookWorkspace
             key={pocketChildId}
             child={children.find((child) => child.id === pocketChildId)!}
+            canEdit={!submissionView && ["teacher", "reviewer", "admin"].includes(user.role)}
             observations={observations}
             reduced={reducedMotion}
             onClose={() => setPocketChildId(null)}
@@ -1422,17 +1550,13 @@ export default function App() {
               setPocketChildId(null);
               openObservation(obsId);
             }}
-            onOpenArchive={(cid) => {
-              setPocketChildId(null);
-              setArchiveChild(cid);
-            }}
             notice={notice}
           />
         </Suspense>
       )}
       {workspaceTool && (
         <WorkspaceToolPanel
-          key={`${classId}-${workspaceTool.kind}-${workspaceTool.skillId || ""}-${workspaceTool.tab || ""}-${workspaceTool.prompt || ""}`}
+          key={`${classId}-${workspaceTool.kind}-${workspaceTool.dataTab || ""}-${workspaceTool.skillId || ""}-${workspaceTool.tab || ""}-${workspaceTool.prompt || ""}`}
           tool={workspaceTool}
           eveningStatus={evening?.classId === classId ? evening.status : undefined}
           onEveningStatus={(status) => setEvening({ classId, status })}
@@ -1442,6 +1566,9 @@ export default function App() {
           notice={notice}
           onJumpDaily={() => { setWorkspaceTool(null); navigate("daily"); }}
           onOpenObservationInput={() => { setWorkspaceTool(null); setNewRecord(true); }}
+          onOpenObservation={(obsId) => { setWorkspaceTool(null); openObservation(obsId); }}
+          onOpenCare={(careId) => { setWorkspaceTool(null); setCareTarget(careId); navigate("care"); }}
+          onDataChanged={() => { void load(); void refreshDemoSyncState(); }}
           onSimulateHandoffs={(pairs) => {
             const nowIso = new Date().toISOString();
             const generated: Handoff[] = pairs.map((pair, idx) => ({
@@ -1469,7 +1596,7 @@ export default function App() {
                 config.mode === "demo"
                   ? "本地试用 · 含合成示例"
                   : config.mode === "local"
-                    ? `${activeClassName} · 氧气教室本机工作台`
+                    ? `氧气教室 · ${activeClassName}`
                     : "正式环境",
               ],
               [

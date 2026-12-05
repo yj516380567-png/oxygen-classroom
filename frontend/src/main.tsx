@@ -1,4 +1,4 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles.css";
@@ -18,8 +18,11 @@ import "./apple-studio.css";
   document.documentElement.dataset.reducedMotion = reduced ? "true" : "false";
 })();
 
+const FamilyReading = lazy(() => import("./FamilyReading"));
+const family = /^\/family(?:\/|$)/.test(location.pathname);
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    {family ? <Suspense fallback={<p role="status">正在打开成长书…</p>}><FamilyReading /></Suspense> : <App />}
   </React.StrictMode>,
 );

@@ -26,11 +26,13 @@ def valid_day(value):
 
 
 def class_targets(class_id):
+    cfg=settings()
+    if cfg.app_mode=='demo' or class_id=='demo-class':
+        return []
     bound=table_sync.care_binding(class_id)
     result=[]
     if bound and bound.get('enabled') and bound['fields'].get('child'):
         result.append(('care',bound))
-    cfg=settings()
     if table_sync.setup_state(class_id)=='ready':
         for kind, target in table_sync.targets().items():
             result.append((kind,{**target,'teacher_id':cfg.aitable_teacher_id,'base_id':cfg.aitable_base_id}))
