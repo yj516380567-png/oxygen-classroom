@@ -1863,9 +1863,24 @@ export default function OfficeScene3D(props: Props) {
     };
   }, [unavailable]);
 
+  useEffect(() => {
+    if (unavailable && props.orienteeringActive) {
+      props.onOrienteeringChange?.(false);
+    }
+  }, [unavailable, props.orienteeringActive]);
+
   if (unavailable) {
     return (
       <div className="office-3d-fallback" role="region" aria-label="教室伙伴工位状态">
+        {props.orienteeringActive && props.onOrienteeringChange && (
+          <button
+            type="button"
+            className="office-orienteering-fallback-exit"
+            onClick={() => props.onOrienteeringChange?.(false)}
+          >
+            <X size={15} /> 退出滑梯微定向
+          </button>
+        )}
         <p className="office-3d-unavailable" role="status">
           当前浏览器未开启 3D 硬件加速，已切换为简洁工位卡片视图。
         </p>
@@ -1875,7 +1890,10 @@ export default function OfficeScene3D(props: Props) {
               key={role.id}
               type="button"
               className="studio-agent-card"
-              onClick={() => onSelect(role.id)}
+              disabled={props.blocked}
+              onClick={() => {
+                if (!props.blocked) onSelect(role.id);
+              }}
             >
               <header>
                 <span className="studio-agent-dot" style={{ background: role.avatar_color || "#869e87" }} />
@@ -1976,6 +1994,7 @@ export default function OfficeScene3D(props: Props) {
   function handleDrop(event: React.DragEvent) {
     event.preventDefault();
     setDragOver(false);
+    if (props.blocked) return;
     const dropped = Array.from(event.dataTransfer.files || []).filter(
       (f) => f.type.startsWith("image/") || f.type.startsWith("video/") || f.type.startsWith("audio/"),
     );
@@ -1991,7 +2010,7 @@ export default function OfficeScene3D(props: Props) {
       className={`office-room office-3d-room lighting-${lighting} ${view === "first" ? "office-first-person" : ""} ${view === "diorama" ? "office-diorama-mode" : ""} ${props.layoutEditMode ? "office-layout-edit" : ""}`}
       aria-label={view === "diorama" ? "氧气教室 实景教室微缩沙盘" : view === "first" ? "氧气教室 实景教室第一视角" : "氧气教室 教室总览"}
       onDragOver={(e) => {
-        if (props.onDropFiles && e.dataTransfer.types.includes("Files")) {
+        if (!props.blocked && props.onDropFiles && e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
           setDragOver(true);
         }
@@ -2003,7 +2022,18 @@ export default function OfficeScene3D(props: Props) {
     >
       <div className="office-3d-viewport" ref={fit}>
         <div className="office-3d-renderer" ref={mount} />
-        <div className="office-3d-signs" style={props.vrTour || oriActive ? { opacity: 0, pointerEvents: "none" } : undefined}>
+        <div
+          className={`office-3d-signs ${props.blocked ? "is-blocked" : ""}`}
+          aria-hidden={props.blocked || props.vrTour || oriActive}
+          {...(props.blocked || props.vrTour || oriActive ? ({ inert: "" } as Record<string, string>) : {})}
+          style={
+            props.vrTour || oriActive
+              ? { opacity: 0, pointerEvents: "none" }
+              : props.blocked
+                ? { pointerEvents: "none" }
+                : undefined
+          }
+        >
           {roles
             .filter((role) => !stations[role.id] || CORE_FOUR_BUDDY_IDS.has(role.id))
             .map((role) => (

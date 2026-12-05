@@ -98,7 +98,7 @@ export function SpatialInsightsDrawer({
       aria-label="空间教育深度诊断抽屉"
       style={{
         position: "fixed",
-        top: 68,
+        top: "var(--office-drawer-top, 68px)",
         right: 16,
         bottom: 18,
         width: "min(560px, calc(100vw - 32px))",

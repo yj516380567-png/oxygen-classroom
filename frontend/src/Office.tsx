@@ -2,10 +2,12 @@ import { isVideoFile } from "./FullVideoTimeline";
 import { useBulkRecords, BulkEntry } from "./BulkRecords";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   Archive,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,9 +18,11 @@ import {
   Database,
   Eye,
   FileText,
+  Flag,
   Flower2,
   HeartHandshake,
   House,
+  Images,
   LayoutDashboard,
   LayoutGrid,
   Leaf,
@@ -37,17 +41,24 @@ import {
   RotateCcw,
   Send,
   Settings2,
+  Share2,
+  ShieldCheck,
   Sparkles,
+  Sprout,
   Square,
   Sun,
   Sunrise,
+  Trees,
   Tv,
   Users,
   Volume2,
   X,
 } from "lucide-react";
+import type { OfficeSheetOptions, OfficeSheetPage } from "./App";
 import type { ResearchSource } from "./ClassResearch";
-import { api, Child, Observation, patch, post } from "./api";
+import type { CareSubTab } from "./ResponsiveCare";
+import { ChildGrowthMeeting } from "./ChildGrowthMeeting";
+import { api, Child, Observation, patch, post, readableObservation, submissionView } from "./api";
 import { EvolutionCounts, loadEveningStatus, reflectSkills, reflectionMessage, type AgentHubTab, type EveningStatus } from "./SkillEvolution";
 import { Dialog, OxygenBrandLockup } from "./visuals";
 import { LearningMethodsDetails, TeacherGuidanceDetails } from "./LearningStory";
@@ -165,6 +176,12 @@ type Props = {
   teacher: string;
   initialFocus?: { target: "felt" | "archive" | "entry" | "diorama"; nonce: number } | null;
   agentHubOpen?: boolean;
+  activeToolKind?: WorkspaceTool["kind"] | null;
+  activeToolTab?: AgentHubTab | null;
+  activeDataTab?: WorkspaceTool["dataTab"] | null;
+  activeOfficeSheet?: OfficeSheetPage | null;
+  activeCareSubTab?: CareSubTab | null;
+  canUseAlbums?: boolean;
   eveningStatus?: EveningStatus;
   onEveningStatus: (status: EveningStatus) => void;
   extraHandoffs?: Handoff[];
@@ -175,6 +192,10 @@ type Props = {
   onToggleReduced?: () => void;
   canEdit: boolean;
   onOpenTool: (tool: WorkspaceTool) => void;
+  onOpenOfficeSheet?: (sheet: OfficeSheetPage, opts?: OfficeSheetOptions) => void;
+  onCloseOfficeSheet?: () => void;
+  onOpenFullWorkbench?: () => void;
+  onOpenSettings?: () => void;
   onDailyDate: (day: string) => void;
   onNavigate: (page: string) => void;
   onOpenGrowth: () => void;
@@ -220,6 +241,33 @@ function localDay() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
 }
 
+type OfficeDomain = "space" | "observe" | "care" | "family" | "agents" | "safety";
+
+const OFFICE_DOMAINS: {
+  id: Exclude<OfficeDomain, "space">;
+  label: string;
+  desc: string;
+  icon: typeof Leaf;
+}[] = [
+  { id: "observe", label: "观察班况", desc: "记观察、方桌审核、观察记录、成长罗盘、今日班况与家园日志", icon: Camera },
+  { id: "care", label: "回应教研", desc: "STAR 循证照护、异常雷达、西湖案例、圆桌会、陪练舱与班级教研", icon: HeartHandshake },
+  { id: "family", label: "家园成长", desc: "家长语音漫游、6站滑梯微定向、户外探索、口袋世界与成长手册", icon: Sprout },
+  { id: "agents", label: "智能中枢", desc: "伙伴对话、岗位与3D伙伴配置、知识库、梦笔自省与审计日志", icon: Sparkles },
+  { id: "safety", label: "安全同步", desc: "幼儿授权、钉钉同步、班级概况、模型接入与系统状态", icon: ShieldCheck },
+];
+
+const SHEET_DOMAIN_MAP: Record<OfficeSheetPage, OfficeDomain> = {
+  records: "observe",
+  compass: "observe",
+  daily: "observe",
+  logs: "observe",
+  albums: "observe",
+  care: "care",
+  research: "care",
+  growth: "family",
+  overview: "safety",
+};
+
 export function OfficeWorkbench({
   classId,
   className,
@@ -228,6 +276,12 @@ export function OfficeWorkbench({
   teacher,
   initialFocus = null,
   agentHubOpen = false,
+  activeToolKind = null,
+  activeToolTab = null,
+  activeDataTab = null,
+  activeOfficeSheet = null,
+  activeCareSubTab = null,
+  canUseAlbums = false,
   eveningStatus,
   onEveningStatus,
   extraHandoffs = [],
@@ -238,6 +292,10 @@ export function OfficeWorkbench({
   onToggleReduced,
   canEdit,
   onOpenTool,
+  onOpenOfficeSheet,
+  onCloseOfficeSheet,
+  onOpenFullWorkbench,
+  onOpenSettings,
   onDailyDate,
   onNavigate,
   onOpenGrowth,
@@ -268,6 +326,9 @@ export function OfficeWorkbench({
   const [reflectionHandoffs, setReflectionHandoffs] = useState<Handoff[]>([]);
   const eveningRequest = useRef<AbortController | null>(null);
   const [dock, setDock] = useState<"tasks" | "compose" | "felt" | "roundtable" | "tv" | null>(null);
+  const [activeDomain, setActiveDomain] = useState<OfficeDomain>("space");
+  const [growthMeetingPickerOpen, setGrowthMeetingPickerOpen] = useState(false);
+  const [growthMeetingChildId, setGrowthMeetingChildId] = useState<string | null>(null);
   const [tvChannel, setTvChannel] = useState<TvChannel>("radar");
   const [tvAutoCycle, setTvAutoCycle] = useState(true);
   const [tvMomentIndex, setTvMomentIndex] = useState(0);
@@ -292,8 +353,6 @@ export function OfficeWorkbench({
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
   const [lens, setLens] = useState<SpatialLens>("none");
-  const [lensMenuOpen, setLensMenuOpen] = useState(false);
-  const lensRef = useRef<HTMLDivElement>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [cutoffMonth, setCutoffMonth] = useState<string | null>(null);
@@ -370,7 +429,6 @@ export function OfficeWorkbench({
     setFeltPins([]);
     setFeltTheme("");
     setLens("none");
-    setLensMenuOpen(false);
     setTimelineOpen(false);
     setCutoffMonth(null);
     setPlayingTimeline(false);
@@ -426,36 +484,13 @@ export function OfficeWorkbench({
     };
   }, [classId]);
 
-  // Close Lens popover on outside click or Escape
-  useEffect(() => {
-    if (!lensMenuOpen) return;
-    const onDown = (event: MouseEvent) => {
-      if (lensRef.current && !lensRef.current.contains(event.target as Node)) {
-        setLensMenuOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setLensMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [lensMenuOpen]);
-
   // Global Cmd/Ctrl + K opens Spotlight NL-to-3D Spatial Command Bar
   useEffect(() => {
     const onCmdK = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         event.preventDefault();
         setToolsOpen(false);
-        setLensMenuOpen(false);
         setCommandOpen((v) => !v);
       }
     };
@@ -498,6 +533,12 @@ export function OfficeWorkbench({
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [activeTask, setActiveTask] = useState<string | null>(null);
+  const [orienteeringState, setOrienteeringState] = useState<{
+    active: boolean;
+    returnToTour: boolean;
+    childName: string;
+    realMoment: OrienteeringRealMoment | null;
+  }>({ active: false, returnToTour: false, childName: "", realMoment: null });
 
   useEffect(() => {
     if (!sceneMode || !dock) return;
@@ -506,10 +547,14 @@ export function OfficeWorkbench({
         event.key !== "Escape" ||
         event.defaultPrevented ||
         toolsOpen ||
-        lensMenuOpen ||
         placingPin ||
         commandOpen ||
-        layoutEditMode
+        layoutEditMode ||
+        activeOfficeSheet ||
+        parentTourOpen ||
+        orienteeringState.active ||
+        growthMeetingPickerOpen ||
+        Boolean(growthMeetingChildId)
       ) {
         return;
       }
@@ -521,7 +566,19 @@ export function OfficeWorkbench({
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [sceneMode, dock, toolsOpen, lensMenuOpen, placingPin, commandOpen, layoutEditMode]);
+  }, [
+    sceneMode,
+    dock,
+    toolsOpen,
+    placingPin,
+    commandOpen,
+    layoutEditMode,
+    activeOfficeSheet,
+    parentTourOpen,
+    orienteeringState.active,
+    growthMeetingPickerOpen,
+    growthMeetingChildId,
+  ]);
 
   const [taskDraft, setTaskDraft] = useState<Record<string, any> | null>(null);
   const [editingTask, setEditingTask] = useState(false);
@@ -530,12 +587,6 @@ export function OfficeWorkbench({
   const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   const [feedback, setFeedback] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
-  const [orienteeringState, setOrienteeringState] = useState<{
-    active: boolean;
-    returnToTour: boolean;
-    childName: string;
-    realMoment: OrienteeringRealMoment | null;
-  }>({ active: false, returnToTour: false, childName: "", realMoment: null });
   const [recording, setRecording] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -628,6 +679,7 @@ export function OfficeWorkbench({
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && previousLayout.current !== null) {
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         event.stopPropagation();
         if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
           event.preventDefault();
@@ -662,7 +714,15 @@ export function OfficeWorkbench({
   useEffect(() => {
     setModelSelection({});
     setActiveTask(null);
+    setGrowthMeetingPickerOpen(false);
+    setGrowthMeetingChildId(null);
   }, [classId]);
+
+  useEffect(() => {
+    if (activeOfficeSheet) {
+      setActiveDomain(SHEET_DOMAIN_MAP[activeOfficeSheet]);
+    }
+  }, [activeOfficeSheet]);
 
   const fullVideoUpload = capability === "observation" && files.some(isVideoFile);
 
@@ -733,9 +793,135 @@ export function OfficeWorkbench({
     setFocusNonce((n) => n + 1);
   }
 
+  function closeSceneOverlays() {
+    setToolsOpen(false);
+    setDock(null);
+    setSelectedPinId(null);
+    setSpace(null);
+    setTableActionOpen(false);
+    setInsightsOpen(false);
+    setParentTourOpen(false);
+    setParentCoachOpen(false);
+    setCommandOpen(false);
+    setPlacingPin(null);
+    setLayoutEditMode(false);
+    setGrowthMeetingPickerOpen(false);
+  }
+
+  function returnToClassroom() {
+    onCloseOfficeSheet?.();
+    closeSceneOverlays();
+    setActiveDomain("space");
+    setLens("none");
+    setTimelineOpen(false);
+    setPlayingTimeline(false);
+    setCutoffMonth(null);
+    setEveningOpen(false);
+    if (!sceneMode) layout();
+  }
+
+  function selectDomain(domain: OfficeDomain) {
+    setToolsOpen(false);
+    if (domain === activeDomain) {
+      if (activeOfficeSheet) {
+        onCloseOfficeSheet?.();
+      } else if (dock || space || insightsOpen) {
+        setDock(null);
+        setSelectedPinId(null);
+        setSpace(null);
+        setInsightsOpen(false);
+      }
+      return;
+    }
+    setActiveDomain(domain);
+    if (activeOfficeSheet && SHEET_DOMAIN_MAP[activeOfficeSheet] !== domain) {
+      onCloseOfficeSheet?.();
+    }
+    setDock(null);
+    setSelectedPinId(null);
+    setSpace(null);
+    setInsightsOpen(false);
+    setTableActionOpen(false);
+    setLayoutEditMode(false);
+    setPlacingPin(null);
+    setGrowthMeetingPickerOpen(false);
+  }
+
+  function toggleOfficeSheet(target: OfficeSheetPage, opts?: OfficeSheetOptions) {
+    const isSameCareTab =
+      target !== "care" ||
+      !opts?.careTab ||
+      (activeCareSubTab || "evidence") === opts.careTab;
+    if (activeOfficeSheet === target && isSameCareTab) {
+      onCloseOfficeSheet?.();
+      return;
+    }
+    closeSceneOverlays();
+    if (onOpenOfficeSheet) {
+      onOpenOfficeSheet(target, opts);
+    } else {
+      onNavigate(target);
+    }
+  }
+
+  function supportsWebGL2() {
+    try {
+      const canvas = document.createElement("canvas");
+      return Boolean(canvas.getContext("webgl2"));
+    } catch {
+      return false;
+    }
+  }
+
+  function startDirectOrienteering() {
+    if (!state || !supportsWebGL2()) {
+      notice("3D 实景教室尚未就绪或当前浏览器未开启 WebGL2，暂无法进入滑梯微定向", true);
+      return;
+    }
+    onCloseOfficeSheet?.();
+    closeSceneOverlays();
+    setLens("none");
+    const consentedList = children.filter(
+      (c) => c.class_id === classId && c.consent && !c.withdrawn,
+    );
+    const consentedIds = new Set(consentedList.map((c) => c.id));
+    const outdoorObs = !submissionView
+      ? observations.find(
+          (o) =>
+            o.class_id === classId &&
+            o.stage === "confirmed" &&
+            consentedIds.has(o.child_id) &&
+            /户外|滑梯|攀爬|体育|平衡|跑|跳|动作/.test(
+              `${o.activity || ""} ${o.title || ""} ${o.analysis?.facts?.[0]?.text || ""}`,
+            ),
+        )
+      : undefined;
+    const chosenChild =
+      consentedList.find((c) => c.id === outdoorObs?.child_id) || consentedList[0];
+    const frameMedia = outdoorObs?.assets?.find((a) => a.frames.length || a.kind === "image");
+    const photoUrl = frameMedia?.frames[0]?.safe_url || undefined;
+    const safeFact = outdoorObs
+      ? readableObservation(outdoorObs.analysis?.facts?.[0]?.text || "", outdoorObs)
+      : "";
+    const realMoment: OrienteeringRealMoment | null = outdoorObs
+      ? {
+          title: outdoorObs.title,
+          date: outdoorObs.observed_at?.slice(0, 10) || "",
+          activity: outdoorObs.activity || "",
+          snippet: safeFact.slice(0, 120),
+          photoUrl,
+        }
+      : null;
+    setOrienteeringState({
+      active: true,
+      returnToTour: false,
+      childName: chosenChild?.name || "",
+      realMoment,
+    });
+  }
+
   function openAgentHub(tab: AgentHubTab, skillId?: OfficeSkillId, prompt?: string) {
     setToolsOpen(false);
-    setLensMenuOpen(false);
     setParentTourOpen(false);
     setInsightsOpen(false);
     setTableActionOpen(false);
@@ -743,12 +929,19 @@ export function OfficeWorkbench({
     onOpenTool({ kind: "hub", tab, skillId, prompt });
   }
 
-  function openRoundtable() {
+  function openWorkspaceTool(tool: WorkspaceTool) {
     setToolsOpen(false);
-    setLensMenuOpen(false);
+    onOpenTool(tool);
+  }
+
+  function openRoundtable() {
+    onCloseOfficeSheet?.();
+    setToolsOpen(false);
     setPlacingPin(null);
     setSpace(null);
     setTableActionOpen(false);
+    setInsightsOpen(false);
+    setParentTourOpen(false);
     setDock("roundtable");
     triggerCameraFocus("roundtable");
   }
@@ -764,6 +957,9 @@ export function OfficeWorkbench({
   }
 
   function openTasks(next: "tasks" | "review" | "activity" = "tasks") {
+    onCloseOfficeSheet?.();
+    setSpace(null);
+    setInsightsOpen(false);
     setTab(next);
     setDock("tasks");
     setSelectedPinId(null);
@@ -778,6 +974,9 @@ export function OfficeWorkbench({
   }
 
   function openFeltDrawer(pinId?: string, wall?: "right" | "left") {
+    onCloseOfficeSheet?.();
+    setSpace(null);
+    setInsightsOpen(false);
     const targetWall = wall || activeFeltWall;
     setActiveFeltWall(targetWall);
     setSelectedPinId(pinId || null);
@@ -823,6 +1022,7 @@ export function OfficeWorkbench({
     setSpace(null);
     switch (object.kind) {
       case "place":
+        onCloseOfficeSheet?.();
         if (object.id === "felt") {
           openFeltDrawer(undefined, object.wall || "right");
         } else {
@@ -875,6 +1075,15 @@ export function OfficeWorkbench({
   }
 
   function handleDropFiles(dropped: File[]) {
+    if (
+      activeOfficeSheet ||
+      activeToolKind ||
+      immersiveOverlay ||
+      growthMeetingPickerOpen ||
+      growthMeetingChildId
+    ) {
+      return;
+    }
     if (!canEdit) {
       notice("当前账号为只读权限，暂不支持上传素材", true);
       return;
@@ -945,6 +1154,9 @@ export function OfficeWorkbench({
       setDock(null);
       return;
     }
+    onCloseOfficeSheet?.();
+    setSpace(null);
+    setInsightsOpen(false);
     setDock("compose");
     requestAnimationFrame(() => textInput.current?.focus());
   }
@@ -1334,13 +1546,15 @@ export function OfficeWorkbench({
   }, [playingTimeline, timelineOpen, analytics.months]);
 
   function selectLens(next: SpatialLens) {
+    onCloseOfficeSheet?.();
     setLens(next);
-    setLensMenuOpen(false);
     if (next === "attention") {
       setInsightsOpen(false);
+      setDock(null);
       triggerCameraFocus("archive");
     } else if (next === "heatmap" || next === "social") {
       setParentTourOpen(false);
+      setDock(null);
       setInsightsTab(next);
       setInsightsOpen(true);
       triggerCameraFocus("diorama");
@@ -1350,6 +1564,7 @@ export function OfficeWorkbench({
   }
 
   function toggleTimeline() {
+    onCloseOfficeSheet?.();
     setToolsOpen(false);
     setLayoutEditMode(false);
     setTimelineOpen((prev) => {
@@ -1367,8 +1582,8 @@ export function OfficeWorkbench({
   }
 
   function startLayoutEdit() {
+    onCloseOfficeSheet?.();
     setToolsOpen(false);
-    setLensMenuOpen(false);
     setDock(null);
     setPlacingPin(null);
     setTimelineOpen(false);
@@ -1477,6 +1692,12 @@ export function OfficeWorkbench({
   const readyTask = state?.tasks.find((task) => task.status === "review");
   const LightIcon = lightingMeta[lighting].icon;
   const displayClass = className || "当前班级";
+  const toolsLabel = sceneMode ? "视图" : "设置";
+  const toolsStatus = error
+    ? "工作台连接中断"
+    : !connected
+      ? "后台暂未连接"
+      : working ? `${working} 个工位正在处理` : "后台在线";
   const eveningBanner = eveningOpen && lighting === "evening" && (
     <section className="evening-reflection" aria-label="梦笔">
       <div className="evening-reflection-content">
@@ -1498,116 +1719,87 @@ export function OfficeWorkbench({
   );
 
   const immersiveOverlay = parentTourOpen || orienteeringState.active;
+  const consentedChildren = useMemo(
+    () => children.filter((c) => c.consent && !c.withdrawn),
+    [children],
+  );
+  const growthMeetingChild = useMemo(
+    () => consentedChildren.find((c) => c.id === growthMeetingChildId) || null,
+    [consentedChildren, growthMeetingChildId],
+  );
 
   return (
     <div
-      className={`miya-office ${reduced ? "reduced" : ""} ${sceneMode ? "scene-mode" : ""} ${dock ? `dock-${dock}` : ""} ${placingPin ? "placing-pin" : ""} ${layoutEditMode ? "editing-layout" : ""} ${immersiveOverlay ? "vr-tour-active" : ""} ${orienteeringState.active ? "orienteering-active" : ""}`}
+      className={`miya-office ${reduced ? "reduced" : ""} ${sceneMode ? "scene-mode" : ""} ${dock ? `dock-${dock}` : ""} ${activeOfficeSheet ? "sheet-open" : ""} ${placingPin ? "placing-pin" : ""} ${layoutEditMode ? "editing-layout" : ""} ${immersiveOverlay ? "vr-tour-active" : ""} ${orienteeringState.active ? "orienteering-active" : ""}`}
     >
       <header className="office-header">
-        <div className="office-brand">
+        <button
+          type="button"
+          className="office-brand office-brand-btn"
+          aria-current={sceneMode && activeDomain === "space" ? "true" : undefined}
+          onClick={returnToClassroom}
+          title={sceneMode ? "返回教室实景" : "进入沉浸实景"}
+        >
           <OxygenBrandLockup variant="topbar" classPill={displayClass} />
-        </div>
+        </button>
 
-        <div className="office-mode-switch" role="tablist" aria-label="空间切换">
-          <button type="button" className="selected" role="tab" aria-selected="true">
-            <Leaf size={14} /> 教室现场
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            onClick={() => onNavigate("daily")}
-          >
-            <LayoutDashboard size={14} /> 教师工作台
-          </button>
-        </div>
+        {sceneMode ? (
+          <nav className="office-domain-tabs" aria-label="工作区">
+            {OFFICE_DOMAINS.map((domain) => {
+              const Icon = domain.icon;
+              const isSelected = activeDomain === domain.id;
+              const badge =
+                domain.id === "observe"
+                  ? state?.pending || 0
+                  : domain.id === "agents"
+                    ? eveningStatus?.pending_proposals || 0
+                    : 0;
+              return (
+                <button
+                  key={domain.id}
+                  type="button"
+                  aria-current={isSelected ? "true" : undefined}
+                  data-domain={domain.id}
+                  className={`office-domain-tab ${isSelected ? "selected" : ""}`}
+                  title={domain.desc}
+                  onClick={() => selectDomain(domain.id)}
+                >
+                  <Icon size={14} />
+                  <span>{domain.label}</span>
+                  {badge > 0 && (
+                    <b className="office-domain-badge" aria-label={`${badge}项待处理`}>
+                      {badge}
+                    </b>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        ) : (
+          <div className="office-mode-switch" role="tablist" aria-label="空间切换">
+            <button type="button" className="selected" role="tab" aria-selected="true">
+              <Leaf size={14} /> 教室现场
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              onClick={() => (onOpenFullWorkbench ? onOpenFullWorkbench() : onNavigate("daily"))}
+            >
+              <LayoutDashboard size={14} /> 教师工作台
+            </button>
+          </div>
+        )}
 
         <div className="office-scene-tools">
           {sceneMode && (
-            <div className="tools-popover-wrap" ref={lensRef}>
-              <button
-                type="button"
-                className={`office-view-pill ${lens !== "none" ? "primary-soft" : ""}`}
-                aria-expanded={lensMenuOpen}
-                aria-haspopup="menu"
-                onClick={() => {
-                  setToolsOpen(false);
-                  setLensMenuOpen((v) => !v);
-                }}
-                title="切换教室观察视角"
-                aria-label={lens === "none" ? "观察视角" : LENS_META[lens].short}
-              >
-                <Eye size={14} />
-                <span>{lens === "none" ? "观察视角" : LENS_META[lens].short}</span>
-                <ChevronDown size={13} className="tools-chevron" />
-              </button>
-              {lensMenuOpen && (
-                <div className="tools-popover-menu lens-popover-menu" role="menu" aria-label="教室观察视角">
-                  <div className="tools-menu-section">
-                    <small>教室观察视角</small>
-                    {(["none", "attention", "heatmap", "social"] as SpatialLens[]).map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={lens === id}
-                        className={`lens-menu-item ${lens === id ? "selected" : ""}`}
-                        onClick={() => selectLens(id)}
-                      >
-                        <div>
-                          <strong>{LENS_META[id].label}</strong>
-                          <span>{LENS_META[id].desc}</span>
-                        </div>
-                        {lens === id && <Check size={14} />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {sceneMode && (
             <button
               type="button"
-              className={`office-view-pill ${agentHubOpen ? "primary-soft" : ""}`}
-              onClick={() => openAgentHub("chat")}
-              title="伙伴对话、岗位配置、梦笔提案和调用记录"
-              aria-label="智能体中枢"
-            >
-              <Sparkles size={14} />
-              <span>智能体中枢</span>
-              {!!eveningStatus?.pending_proposals && <span className="evolution-badge" aria-label={`${eveningStatus.pending_proposals} 条待审批`}>{eveningStatus.pending_proposals}</span>}
-            </button>
-          )}
-
-          {sceneMode && (
-            <button
-              type="button"
-              className={`office-view-pill ${parentTourOpen ? "primary-soft" : ""}`}
+              className="office-view-pill"
               onClick={() => {
-                setToolsOpen(false);
-                setLensMenuOpen(false);
-                setInsightsOpen(false);
-                setDock(null);
-                setParentTourOpen((v) => {
-                  if (!v) setLens("none");
-                  return !v;
-                });
+                onCloseOfficeSheet?.();
+                triggerCameraFocus(sceneView === "diorama" ? "entry" : "diorama");
               }}
-              title="围绕已确认的观察和 AI 导览对话"
-              aria-label="家长漫游"
-            >
-              <Volume2 size={14} />
-              <span>家长漫游</span>
-            </button>
-          )}
-
-          {sceneMode && (
-            <button
-              type="button"
-              className={sceneView === "diorama" ? "office-view-pill primary-soft" : "office-view-pill"}
-              onClick={() => triggerCameraFocus(sceneView === "diorama" ? "entry" : "diorama")}
               aria-label={sceneView === "diorama" ? "走进教室" : "微缩沙盘"}
               title={sceneView === "diorama" ? "飞入教室第一视角" : "切换微缩立体沙盘视角"}
             >
@@ -1621,7 +1813,7 @@ export function OfficeWorkbench({
             className="office-light-pill"
             onClick={cycleLighting}
             title={lightingMeta[lighting].tip}
-            aria-label={lightingMeta[lighting].tip}
+            aria-label={`光线 · ${lightingMeta[lighting].tip}`}
           >
             <LightIcon size={14} />
             <span>{lightingMeta[lighting].label}</span>
@@ -1633,129 +1825,34 @@ export function OfficeWorkbench({
               className={`tools-popover-trigger ${toolsOpen ? "open" : ""}`}
               aria-expanded={toolsOpen}
               aria-haspopup="menu"
-              aria-label="设置"
-              title={
-                error
-                  ? "工作台连接中断"
-                  : !connected
-                    ? "后台暂未连接"
-                    : working
-                      ? `${working} 个工位正在处理`
-                      : "后台在线 · 打开更多工具"
-              }
+              aria-label={toolsLabel}
+              title={`${toolsLabel} · ${toolsStatus}`}
               onClick={() => {
-                setLensMenuOpen(false);
                 setToolsOpen((v) => !v);
               }}
             >
               <i className={`tools-status-dot ${connected ? "online" : ""}`} aria-hidden="true" />
               <Settings2 size={14} />
-              <span>设置</span>
+              <span>{toolsLabel}</span>
               <ChevronDown size={13} className="tools-chevron" />
             </button>
 
             {toolsOpen && (
-              <div className="tools-popover-menu" role="menu" aria-label="教室工具与工作台设置">
+              <div className="tools-popover-menu" role="menu" aria-label={toolsLabel}>
                 <div className="tools-menu-section">
-                  <small>教研与沟通助手</small>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={openRoundtable}
-                  >
-                    <MessageCircle size={15} /> 方桌多伙伴圆桌会
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      setParentCoachOpen(true);
-                    }}
-                  >
-                    <HeartHandshake size={15} /> 家长沟通私密陪练舱
-                  </button>
-                  {sceneMode && (
-                    <>
-                      <button type="button" role="menuitem" onClick={toggleTimeline}>
-                        <Clock size={15} />
-                        {timelineOpen ? "关闭学期时空回放" : "学期时空回放"}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          if (layoutEditMode) {
-                            setToolsOpen(false);
-                            setLayoutEditMode(false);
-                          } else {
-                            startLayoutEdit();
-                          }
-                        }}
-                      >
-                        <Move size={15} />
-                        {layoutEditMode ? "退出区角摆位编辑" : "自定义区角摆位"}
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                <div className="tools-menu-divider" />
-
-                <div className="tools-menu-section office-compact-workbench">
-                  <button type="button" role="menuitem" onClick={() => onNavigate("daily")}>
-                    <LayoutDashboard size={15} /> 教师工作台
-                  </button>
-                </div>
-
-                <div className="tools-menu-section">
-                  <small>工作台配置（按需调整）</small>
-                  <button type="button" role="menuitem" onClick={() => openAgentHub("skills")}>
-                    <Users size={15} /> 岗位配置
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => {
-                    setToolsOpen(false);
-                    onOpenTool({ kind: "models" });
-                  }}>
-                    <Cpu size={15} /> 模型接入
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      onOpenTool({ kind: "knowledge" });
-                    }}
-                  >
-                    <BookOpen size={15} /> 知识库
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setToolsOpen(false);
-                      onOpenTool({ kind: "data" });
-                    }}
-                  >
-                    <Database size={15} /> 数据管理
-                  </button>
-                </div>
-
-                <div className="tools-menu-divider" />
-
-                <div className="tools-menu-section">
-                  <small>视图与外观</small>
+                  {!sceneMode && <small>视图与外观</small>}
                   <button
                     type="button"
                     role="menuitem"
                     disabled={isFullscreen}
                     onClick={() => {
                       setToolsOpen(false);
+                      onCloseOfficeSheet?.();
                       layout();
                     }}
                   >
                     {sceneMode ? <LayoutDashboard size={15} /> : <Maximize2 size={15} />}
-                    {sceneMode ? "切换总览布局" : "沉浸实景模式"}
+                    {sceneMode ? "切换总览布局" : "切换沉浸实景"}
                   </button>
                   <button
                     type="button"
@@ -1795,7 +1892,78 @@ export function OfficeWorkbench({
                       {systemReduced ? "系统已减弱动效" : reduced ? "恢复标准动效" : "减弱界面动效"}
                     </button>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      setFeedback(true);
+                    }}
+                  >
+                    <Plus size={15} /> 提出新功能需求
+                  </button>
                 </div>
+                {!sceneMode && (
+                  <>
+                    <div className="tools-menu-divider" />
+                    <div className="tools-menu-section">
+                      <small>教研与沟通</small>
+                      <button type="button" role="menuitem" onClick={openRoundtable}>
+                        <MessageCircle size={15} /> 方桌圆桌会
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onCloseOfficeSheet?.();
+                          setToolsOpen(false);
+                          setParentCoachOpen(true);
+                        }}
+                      >
+                        <HeartHandshake size={15} /> 家长沟通陪练舱
+                      </button>
+                    </div>
+                    <div className="tools-menu-divider" />
+                    <div className="tools-menu-section">
+                      <small>工作台与系统</small>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setToolsOpen(false);
+                          if (onOpenFullWorkbench) onOpenFullWorkbench();
+                          else onNavigate("daily");
+                        }}
+                      >
+                        <LayoutDashboard size={15} /> 教师工作台
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => openAgentHub("skills")}>
+                        <Users size={15} /> 岗位与 3D 伙伴
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => openWorkspaceTool({ kind: "models" })}>
+                        <Cpu size={15} /> 模型接入
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => openWorkspaceTool({ kind: "knowledge" })}>
+                        <BookOpen size={15} /> 知识库
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => openWorkspaceTool({ kind: "data", dataTab: "table-sync" })}>
+                        <Database size={15} /> 数据管理与钉钉同步
+                      </button>
+                      {onOpenSettings && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setToolsOpen(false);
+                            onOpenSettings();
+                          }}
+                        >
+                          <ShieldCheck size={15} /> 系统状态
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1941,7 +2109,25 @@ export function OfficeWorkbench({
                   vrTour={parentTourOpen}
                   vrHeadOffsetRef={vrHeadOffsetRef}
                   onVrPose={(pose) => vrPoseHandlerRef.current?.(pose)}
-                  blocked={!placingPin && !layoutEditMode && !!(dock || tableActionOpen || activeTask || feedback || space || toolsOpen || lensMenuOpen || commandOpen || parentCoachOpen || agentHubOpen)}
+                  blocked={
+                    !placingPin &&
+                    !layoutEditMode &&
+                    !!(
+                      dock ||
+                      tableActionOpen ||
+                      activeTask ||
+                      feedback ||
+                      space ||
+                      toolsOpen ||
+                      commandOpen ||
+                      parentCoachOpen ||
+                      agentHubOpen ||
+                      activeToolKind ||
+                      activeOfficeSheet ||
+                      growthMeetingPickerOpen ||
+                      growthMeetingChildId
+                    )
+                  }
                   pending={state.pending}
                   lighting={lighting}
                   lens={lens}
@@ -1978,6 +2164,7 @@ export function OfficeWorkbench({
                   orienteeringRealMoment={orienteeringState.realMoment}
                   onOrienteeringChange={(next) => {
                     if (next) {
+                      onCloseOfficeSheet?.();
                       setDock(null);
                       setOrienteeringState((cur) => ({ ...cur, active: true }));
                     } else {
@@ -2154,11 +2341,14 @@ export function OfficeWorkbench({
                 />
                 <button
                   onClick={() => fileInput.current?.click()}
-                  disabled={busy || capability !== "observation" || !!createdBatch.current}
+                  disabled={!canEdit || busy || capability !== "observation" || !!createdBatch.current}
                 >
                   <Paperclip size={15} /> 添加素材
                 </button>
-                <button onClick={record} disabled={busy || capability !== "observation"}>
+                <button
+                  onClick={record}
+                  disabled={!canEdit || busy || capability !== "observation"}
+                >
                   {recording ? <Square size={14} /> : <Mic size={15} />}{" "}
                   {recording ? "结束录音" : "说一段观察"}
                 </button>
@@ -2483,93 +2673,448 @@ export function OfficeWorkbench({
         )}
       </div>
 
-      {sceneMode && !immersiveOverlay && !insightsOpen && (
-        <nav className="scene-bottom-tools" aria-label="教室快捷操作">
-          <button
-            className={dock === "compose" ? "active" : ""}
-            aria-pressed={dock === "compose"}
-            onClick={toggleCompose}
-            title="记一次观察、生活实录或班级教研，交给伙伴整理"
-          >
-            <Plus size={16} /> 记观察
-            {dock !== "compose" && (instruction.trim() || files.length > 0) && (
-              <i className="draft-dot" aria-label="有未发送草稿" />
-            )}
-          </button>
-          <button
-            className={dock === "roundtable" ? "active" : ""}
-            aria-pressed={dock === "roundtable"}
-            onClick={toggleRoundtable}
-            title="在中央方桌召集多视角伙伴展开虚拟教研"
-          >
-            <Users size={16} /> 圆桌会
-          </button>
-          <button
-            className={dock === "felt" ? "active" : ""}
-            aria-pressed={dock === "felt"}
-            onClick={toggleFeltDrawer}
-          >
-            <Pin size={16} /> 毛毡墙
-            {visibleFeltPins.length > 0 && <b>{visibleFeltPins.length}</b>}
-          </button>
-          <button
-            className={dock === "tv" ? "active" : ""}
-            aria-pressed={dock === "tv"}
-            onClick={() => {
-              if (dock === "tv") {
-                setDock(null);
-              } else {
-                setSpace(null);
-                setSelectedPinId(null);
-                setDock("tv");
-                triggerCameraFocus("tv");
-              }
-            }}
-          >
-            <Tv size={16} /> 智慧大屏
-            {(effectiveSceneData?.tv_feed?.alert_count || 0) > 0 && (
-              <b>{effectiveSceneData?.tv_feed?.alert_count}</b>
-            )}
-          </button>
-          <button
-            className={space === "archives" ? "active" : ""}
-            onClick={() => {
-              setDock(null);
-              triggerCameraFocus("archive");
-              setSpace("archives");
-            }}
-            title="打开幼儿成长册与个人四季生长卷"
-          >
-            <Archive size={16} /> 成长册
-            {snapshot.data?.children_archives?.length ? (
-              <b>{snapshot.data.children_archives.length}</b>
-            ) : null}
-          </button>
-          <button
-            className={dock === "tasks" ? "active" : ""}
-            aria-pressed={dock === "tasks"}
-            onClick={() => toggleTasks(state?.pending ? "review" : "tasks")}
-          >
-            <ClipboardCheck size={16} /> {state?.pending ? "待审核" : "整理进度"}
-            {state?.pending ? <b>{state.pending}</b> : null}
-          </button>
-          <button
-            type="button"
-            className={`scene-ask-pill ${commandOpen ? "active" : ""}`}
-            title="用自然语言查找孩子、切换观察视角或跳转功能"
-            onClick={() => {
-              setToolsOpen(false);
-              setLensMenuOpen(false);
-              setCommandOpen(true);
-            }}
-          >
-            <Sparkles size={16} /> 问教室
-          </button>
+      {sceneMode && !immersiveOverlay && !insightsOpen && !layoutEditMode && (
+        <nav
+          className="scene-bottom-tools"
+          data-domain={activeDomain}
+          aria-label={`${OFFICE_DOMAINS.find((domain) => domain.id === activeDomain)?.label ?? "教室实景"}功能`}
+        >
+          {activeDomain === "space" && (
+            <>
+              <button
+                type="button"
+                className={lens === "attention" ? "active" : ""}
+                aria-pressed={lens === "attention"}
+                onClick={() => selectLens(lens === "attention" ? "none" : "attention")}
+                title="柔和亮灯提示近 30 天内尚缺观察的幼儿"
+              >
+                <Eye size={15} /> 关注灯
+                {analytics.quietChildren.length > 0 && <b>{analytics.quietChildren.length}</b>}
+              </button>
+              <button
+                type="button"
+                className={lens === "heatmap" ? "active" : ""}
+                aria-pressed={lens === "heatmap"}
+                onClick={() => selectLens(lens === "heatmap" ? "none" : "heatmap")}
+                title="查看 7 区角互动热度与帕滕游戏行为深度诊断"
+              >
+                <Activity size={15} /> 热度图
+              </button>
+              <button
+                type="button"
+                className={lens === "social" ? "active" : ""}
+                aria-pressed={lens === "social"}
+                onClick={() => selectLens(lens === "social" ? "none" : "social")}
+                title="呈现同批/同日共学同伴社交连线图谱"
+              >
+                <Share2 size={15} /> 社交连线
+              </button>
+              <button
+                type="button"
+                className={timelineOpen ? "active" : ""}
+                aria-pressed={timelineOpen}
+                onClick={toggleTimeline}
+                title="按学期月份回放区角互动与幼儿被看见的变化"
+              >
+                <Clock size={15} /> 时空回放
+              </button>
+              <button
+                type="button"
+                className={dock === "felt" ? "active" : ""}
+                aria-pressed={dock === "felt"}
+                onClick={toggleFeltDrawer}
+                title="布置左右双侧毛毡主题墙，点击墙面自由贴照片"
+              >
+                <Pin size={15} /> 毛毡墙
+                {visibleFeltPins.length > 0 && <b>{visibleFeltPins.length}</b>}
+              </button>
+              <button
+                type="button"
+                className={dock === "tv" ? "active" : ""}
+                aria-pressed={dock === "tv"}
+                onClick={() => {
+                  onCloseOfficeSheet?.();
+                  if (dock === "tv") {
+                    setDock(null);
+                  } else {
+                    setSpace(null);
+                    setSelectedPinId(null);
+                    setDock("tv");
+                    triggerCameraFocus("tv");
+                  }
+                }}
+                title="切换班级智慧大屏三大实况频道"
+              >
+                <Tv size={15} /> 智慧大屏
+                {(effectiveSceneData?.tv_feed?.alert_count || 0) > 0 && (
+                  <b>{effectiveSceneData?.tv_feed?.alert_count}</b>
+                )}
+              </button>
+              <button
+                type="button"
+                className={layoutEditMode ? "active" : ""}
+                aria-pressed={layoutEditMode}
+                onClick={() => (layoutEditMode ? setLayoutEditMode(false) : startLayoutEdit())}
+                title="在 3D 沙盘中拖动与旋转本班区角家具摆位"
+              >
+                <Move size={15} /> 区角摆位
+              </button>
+              <button
+                type="button"
+                className={`scene-ask-pill ${commandOpen ? "active" : ""}`}
+                title="用自然语言查找孩子、切换观察视角或跳转功能（⌘K）"
+                onClick={() => {
+                  setToolsOpen(false);
+                  setCommandOpen(true);
+                }}
+              >
+                <Sparkles size={15} /> 问教室
+              </button>
+            </>
+          )}
+
+          {activeDomain === "observe" && (
+            <>
+              <button
+                type="button"
+                className={`primary-sub ${dock === "compose" ? "active" : ""}`}
+                aria-pressed={dock === "compose"}
+                onClick={toggleCompose}
+                title="记一次观察（支持长视频、照片、语音、文字），交给伙伴整理"
+              >
+                <Plus size={15} /> 记观察
+                {dock !== "compose" && (instruction.trim() || files.length > 0) && (
+                  <i className="draft-dot" aria-label="有未发送草稿" />
+                )}
+              </button>
+              <button
+                type="button"
+                className={dock === "tasks" ? "active" : ""}
+                aria-pressed={dock === "tasks"}
+                onClick={() => toggleTasks(state?.pending ? "review" : "tasks")}
+                title="在中央方桌核对待审核故事与整理任务进度"
+              >
+                <ClipboardCheck size={15} /> {state?.pending ? "方桌待审" : "整理进度"}
+                {state?.pending ? <b>{state.pending}</b> : null}
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "records" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "records"}
+                onClick={() => toggleOfficeSheet("records")}
+                title="原地浮窗查看全部观察记录与历史观察钉钉入表状态"
+              >
+                <BookOpen size={15} /> 观察记录
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "compass" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "compass"}
+                onClick={() => toggleOfficeSheet("compass")}
+                title="原地浮窗查看 6 扇区 12 线索成长罗盘与母盘观测点"
+              >
+                <Compass size={15} /> 成长罗盘
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "daily" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "daily"}
+                onClick={() => toggleOfficeSheet("daily")}
+                title="原地浮窗录入与核对今日班况（AI 语音解析与结构化实录）"
+              >
+                <Sunrise size={15} /> 今日班况
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "logs" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "logs"}
+                onClick={() => toggleOfficeSheet("logs")}
+                title="原地浮窗整理并发送一对一家园日志"
+              >
+                <FileText size={15} /> 家园日志
+              </button>
+              {canUseAlbums && (
+                <button
+                  type="button"
+                  className={activeOfficeSheet === "albums" ? "active" : ""}
+                  aria-pressed={activeOfficeSheet === "albums"}
+                  onClick={() => toggleOfficeSheet("albums")}
+                  title="原地浮窗查看按幼儿整理的代表画面与人脸截帧相册"
+                >
+                  <Images size={15} /> 幼儿相册
+                </button>
+              )}
+            </>
+          )}
+
+          {activeDomain === "care" && (
+            <>
+              <button
+                type="button"
+                className={
+                  activeOfficeSheet === "care" && (!activeCareSubTab || activeCareSubTab === "evidence")
+                    ? "active"
+                    : ""
+                }
+                aria-pressed={
+                  activeOfficeSheet === "care" && (!activeCareSubTab || activeCareSubTab === "evidence")
+                }
+                onClick={() => toggleOfficeSheet("care", { careTab: "evidence" })}
+                title="原地浮窗打开 STAR 循证照护、9 大图式原书插图、离园草稿与钉钉照护表"
+              >
+                <HeartHandshake size={15} /> STAR 循证照护
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "care" && activeCareSubTab === "radar" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "care" && activeCareSubTab === "radar"}
+                onClick={() => toggleOfficeSheet("care", { careTab: "radar" })}
+                title="原地浮窗查看近 5 天异常趋势雷达与离园沟通草稿"
+              >
+                <Activity size={15} /> 异常雷达
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "care" && activeCareSubTab === "cases" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "care" && activeCareSubTab === "cases"}
+                onClick={() => toggleOfficeSheet("care", { careTab: "cases" })}
+                title="原地浮窗检索西湖案例库并一键生成班本教研包"
+              >
+                <BookOpen size={15} /> 西湖案例库
+              </button>
+              <button
+                type="button"
+                className={dock === "roundtable" ? "active" : ""}
+                aria-pressed={dock === "roundtable"}
+                onClick={toggleRoundtable}
+                title="在中央方桌召集多视角伙伴展开虚拟教研并挂上毛毡墙"
+              >
+                <Users size={15} /> 方桌圆桌会
+              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className={growthMeetingPickerOpen || Boolean(growthMeetingChildId) ? "active" : ""}
+                  aria-pressed={growthMeetingPickerOpen || Boolean(growthMeetingChildId)}
+                  onClick={() => {
+                    onCloseOfficeSheet?.();
+                    setToolsOpen(false);
+                    setDock(null);
+                    setGrowthMeetingPickerOpen(true);
+                  }}
+                  title="选择一名已授权幼儿，发起个体成长深度观察会"
+                >
+                  <MessageCircle size={15} /> 个体观察会
+                </button>
+              )}
+              <button
+                type="button"
+                className={parentCoachOpen ? "active" : ""}
+                aria-pressed={parentCoachOpen}
+                onClick={() => {
+                  onCloseOfficeSheet?.();
+                  setToolsOpen(false);
+                  setDock(null);
+                  setParentCoachOpen((v) => !v);
+                }}
+                title="在私密陪练舱预演高敏感家园沟通话术"
+              >
+                <Mic size={15} /> 沟通陪练舱
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "research" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "research"}
+                onClick={() => toggleOfficeSheet("research")}
+                title="原地浮窗查看班级教研、全班线索覆盖矩阵与人机协同统计"
+              >
+                <Sparkles size={15} /> 班级教研
+              </button>
+            </>
+          )}
+
+          {activeDomain === "family" && (
+            <>
+              <button
+                type="button"
+                className={parentTourOpen ? "active" : ""}
+                aria-pressed={parentTourOpen}
+                onClick={() => {
+                  onCloseOfficeSheet?.();
+                  setToolsOpen(false);
+                  setInsightsOpen(false);
+                  setDock(null);
+                  setParentTourOpen((v) => {
+                    if (!v) setLens("none");
+                    return !v;
+                  });
+                }}
+                title="围绕已确认观察启动家长语音漫游与摄像头头动追踪"
+              >
+                <Volume2 size={15} /> 家长语音漫游
+              </button>
+              <button
+                type="button"
+                className={orienteeringState.active ? "active" : ""}
+                aria-pressed={orienteeringState.active}
+                onClick={startDirectOrienteering}
+                title="以 84cm 幼儿视角挑战 6 站立体滑梯微定向与藏宝卡"
+              >
+                <Flag size={15} /> 6站滑梯微定向
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseOfficeSheet?.();
+                  setDock(null);
+                  setSpace(null);
+                  setInsightsOpen(false);
+                  triggerCameraFocus("outdoor");
+                }}
+                title="飞向户外阳光滑梯庭院，探索 3D 玩具与平衡设施"
+              >
+                <Trees size={15} /> 户外玩具探索
+              </button>
+              <button
+                type="button"
+                className={space === "archives" ? "active" : ""}
+                aria-pressed={space === "archives"}
+                onClick={() => {
+                  onCloseOfficeSheet?.();
+                  setDock(null);
+                  triggerCameraFocus("archive");
+                  setSpace(space === "archives" ? null : "archives");
+                }}
+                title="翻开幼儿档案架，进入口袋世界与电子绘本成长书"
+              >
+                <Archive size={15} /> 口袋世界与成长书
+                {snapshot.data?.children_archives?.length ? (
+                  <b>{snapshot.data.children_archives.length}</b>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "growth" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "growth"}
+                onClick={() => toggleOfficeSheet("growth")}
+                title="原地浮窗生成月度/期末成长手册并分享家长独立阅读端"
+              >
+                <BookOpen size={15} /> 月度/期末手册
+              </button>
+            </>
+          )}
+
+          {activeDomain === "agents" && (
+            <>
+              <button
+                type="button"
+                className={activeToolKind === "hub" && (!activeToolTab || activeToolTab === "chat") ? "active" : ""}
+                onClick={() => openAgentHub("chat")}
+                title="与 4 大氧气伙伴多线程对话，查看实时知识库检索命中"
+              >
+                <MessageCircle size={15} /> 伙伴对话
+              </button>
+              <button
+                type="button"
+                className={activeToolKind === "hub" && activeToolTab === "skills" ? "active" : ""}
+                onClick={() => openAgentHub("skills")}
+                title="查看并自定义岗位提示词、挂载知识分组与自定义 3D 伙伴"
+              >
+                <Users size={15} /> 岗位与 3D 伙伴
+              </button>
+              <button
+                type="button"
+                className={activeToolKind === "knowledge" ? "active" : ""}
+                onClick={() => openWorkspaceTool({ kind: "knowledge" })}
+                title="管理罗盘观测点、教育部保教资料、学习故事与专业书目"
+              >
+                <BookOpen size={15} /> 知识库
+              </button>
+              <button
+                type="button"
+                className={activeToolKind === "hub" && activeToolTab === "evolution" ? "active" : ""}
+                onClick={() => openAgentHub("evolution")}
+                title="审阅傍晚梦笔自省提案，支持对比 diff 与一键回滚"
+              >
+                <Moon size={15} /> 梦笔自省
+                {eveningStatus?.pending_proposals ? <b>{eveningStatus.pending_proposals}</b> : null}
+              </button>
+              <button
+                type="button"
+                className={activeToolKind === "hub" && activeToolTab === "logs" ? "active" : ""}
+                onClick={() => openAgentHub("logs")}
+                title="查看模型调用、知识检索与任务执行审计日志"
+              >
+                <Clock size={15} /> 调用审计
+              </button>
+            </>
+          )}
+
+          {activeDomain === "safety" && (
+            <>
+              <button
+                type="button"
+                className={
+                  activeToolKind === "data" && (!activeDataTab || activeDataTab === "identities")
+                    ? "active"
+                    : ""
+                }
+                onClick={() => openWorkspaceTool({ kind: "data", dataTab: "identities" })}
+                title="管理幼儿隐私授权开关、退园撤回、别名与人脸模板登记"
+              >
+                <ShieldCheck size={15} /> 幼儿授权与人脸
+              </button>
+              <button
+                type="button"
+                className={activeToolKind === "data" && activeDataTab === "table-sync" ? "active" : ""}
+                onClick={() => openWorkspaceTool({ kind: "data", dataTab: "table-sync" })}
+                title="核对观察表与照护表钉钉多维表格同步状态、补同步与演练条"
+              >
+                <Database size={15} /> 钉钉同步
+              </button>
+              <button
+                type="button"
+                className={activeOfficeSheet === "overview" ? "active" : ""}
+                aria-pressed={activeOfficeSheet === "overview"}
+                onClick={() => toggleOfficeSheet("overview")}
+                title="原地浮窗查看班级应用规模、材料口径与系统健康概览"
+              >
+                <LayoutDashboard size={15} /> 班级概况
+              </button>
+              <button
+                type="button"
+                className={activeToolKind === "models" ? "active" : ""}
+                onClick={() => openWorkspaceTool({ kind: "models" })}
+                title="配置分角色默认模型与自定义兼容 OpenAI API 接入测试"
+              >
+                <Cpu size={15} /> 模型接入
+              </button>
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    onOpenSettings();
+                  }}
+                  title="查看运行环境、本地语音、钉钉接入与权限隔离状态"
+                >
+                  <ShieldCheck size={15} /> 系统状态
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => (onOpenFullWorkbench ? onOpenFullWorkbench() : onNavigate("daily"))}
+                title="展开完整经典教师工作台视图（所有数据实时共享）"
+              >
+                <ArrowUpRight size={15} /> 教师工作台
+              </button>
+            </>
+          )}
         </nav>
       )}
 
       {/* Active Lens Pill (auto-shifts left when right SpatialInsightsDrawer is open so zero overlap!) */}
-      {sceneMode && lens !== "none" && !placingPin && !layoutEditMode && !immersiveOverlay && (
+      {sceneMode && lens !== "none" && !placingPin && !layoutEditMode && !immersiveOverlay && !activeOfficeSheet && (
         <div
           className="spatial-lens-pill"
           role="status"
@@ -2627,7 +3172,7 @@ export function OfficeWorkbench({
       )}
 
       {/* Semester Time-Scrubber Floating Bar (P2-1, only shown when toggled on) */}
-      {sceneMode && timelineOpen && !placingPin && !layoutEditMode && (
+      {sceneMode && timelineOpen && !placingPin && !layoutEditMode && !activeOfficeSheet && (
         <div className="spatial-timeline-bar" role="region" aria-label="学期时空演化滑块">
           <button
             type="button"
@@ -2769,7 +3314,7 @@ export function OfficeWorkbench({
         </div>
       )}
 
-      {sceneMode && !dock && !layoutEditMode && !immersiveOverlay && (readyBatch || readyTask) && (
+      {sceneMode && !dock && !layoutEditMode && !immersiveOverlay && !activeOfficeSheet && (readyBatch || readyTask) && (
         <button
           className="office-ready-result"
           onClick={() => (readyBatch ? onBatch(readyBatch.id) : setActiveTask(readyTask!.id))}
@@ -3122,6 +3667,74 @@ export function OfficeWorkbench({
         vrHeadOffsetRef={vrHeadOffsetRef}
         vrPoseHandlerRef={vrPoseHandlerRef}
       />
+
+      {orienteeringState.active && !state && (
+        <button
+          type="button"
+          className="office-orienteering-fallback-exit"
+          onClick={() =>
+            setOrienteeringState({
+              active: false,
+              returnToTour: false,
+              childName: "",
+              realMoment: null,
+            })
+          }
+        >
+          <X size={15} /> 退出滑梯微定向
+        </button>
+      )}
+
+      {growthMeetingPickerOpen && canEdit && (
+        <Dialog
+          title="发起个体成长观察会"
+          subtitle="选择一位已授权幼儿，基于其已确认观察档案展开多视角专业讨论。"
+          onClose={() => setGrowthMeetingPickerOpen(false)}
+        >
+          <div className="dialog-body growth-meeting-picker">
+            {consentedChildren.length > 0 ? (
+              <div className="growth-meeting-picker-grid">
+                {consentedChildren.map((child) => {
+                  const confirmedCount = observations.filter(
+                    (o) => o.child_id === child.id && o.stage === "confirmed",
+                  ).length;
+                  return (
+                    <button
+                      key={child.id}
+                      type="button"
+                      className="growth-meeting-picker-card"
+                      onClick={() => {
+                        setGrowthMeetingPickerOpen(false);
+                        setGrowthMeetingChildId(child.id);
+                      }}
+                    >
+                      <strong>{child.name}</strong>
+                      <small>
+                        {confirmedCount > 0 ? `${confirmedCount} 条已确认观察` : "等待首条已确认观察"}
+                      </small>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="muted">当前班级暂无已开启观察授权的幼儿，请先在「安全同步 → 幼儿授权与人脸」核对授权状态。</p>
+            )}
+          </div>
+        </Dialog>
+      )}
+
+      {growthMeetingChild && canEdit && (
+        <ChildGrowthMeeting
+          child={growthMeetingChild}
+          observations={observations}
+          onOpenObservation={(obsId) => {
+            setGrowthMeetingChildId(null);
+            onObservation(obsId);
+          }}
+          onClose={() => setGrowthMeetingChildId(null)}
+          notice={notice}
+        />
+      )}
 
       {feedback && (
         <Dialog

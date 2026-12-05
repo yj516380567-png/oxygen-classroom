@@ -117,7 +117,7 @@ type RecordRow = Draft & {
 };
 type RecordPage = {records:RecordRow[];has_more:boolean;sync_setup:string;table_url?:string;demo_rehearsal?:DemoRehearsalState|null};
 type Mask = {x:number;y:number;width:number;height:number};
-type CareSubTab = "evidence" | "radar" | "cases";
+export type CareSubTab = "evidence" | "radar" | "cases";
 
 const today = () => new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai"}).format(new Date());
 const emptyQuestion = ():Question => ({scene:scenes[0],age:ages[0],question:"",child_id:""});
@@ -219,6 +219,10 @@ export function ResponsiveCare({
   canEdit,
   admin,
   initialRecord,
+  initialSubTab,
+  subTabNonce,
+  onSubTabChange,
+  syncRefreshNonce,
   onSource,
   originals = false,
   onJumpDaily,
@@ -231,6 +235,10 @@ export function ResponsiveCare({
   canEdit: boolean;
   admin: boolean;
   initialRecord?: string;
+  initialSubTab?: CareSubTab;
+  subTabNonce?: number;
+  onSubTabChange?: (tab: CareSubTab) => void;
+  syncRefreshNonce?: number;
   originals?: boolean;
   onSource?: (entry: MemoryRef) => void;
   onJumpDaily?: () => void;
@@ -238,7 +246,14 @@ export function ResponsiveCare({
   onJump3D?: () => void;
   onOpenSyncPanel?: () => void;
 }) {
-  const [subTab, setSubTab] = useState<CareSubTab>("evidence");
+  const [subTab, setSubTab] = useState<CareSubTab>(initialSubTab || "evidence");
+  const selectSubTab = (next: CareSubTab) => {
+    setSubTab(next);
+    onSubTabChange?.(next);
+  };
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab, subTabNonce]);
   const [showEvidenceCards, setShowEvidenceCards] = useState(false);
   const [question, setQuestion] = useState(emptyQuestion);
   const [media, setMedia] = useState<CareMedia[]>([]);
@@ -302,7 +317,7 @@ export function ResponsiveCare({
     const controller = new AbortController();
     void refresh(0, controller.signal).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [classId, waiting, focus]);
+  }, [classId, waiting, focus, syncRefreshNonce]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -686,7 +701,7 @@ export function ResponsiveCare({
           role="tab"
           aria-selected={subTab === "evidence"}
           className={subTab === "evidence" ? "active" : ""}
-          onClick={() => setSubTab("evidence")}
+          onClick={() => selectSubTab("evidence")}
         >
           <HeartHandshake size={15} />
           循证观察与 STAR
@@ -696,7 +711,7 @@ export function ResponsiveCare({
           role="tab"
           aria-selected={subTab === "radar"}
           className={subTab === "radar" ? "active" : ""}
-          onClick={() => setSubTab("radar")}
+          onClick={() => selectSubTab("radar")}
         >
           <Activity size={15} />
           异常雷达与离园反馈
@@ -707,7 +722,7 @@ export function ResponsiveCare({
           role="tab"
           aria-selected={subTab === "cases"}
           className={subTab === "cases" ? "active" : ""}
-          onClick={() => setSubTab("cases")}
+          onClick={() => selectSubTab("cases")}
         >
           <BookOpenCheck size={15} />
           杭州案例库与五步教研
@@ -735,7 +750,7 @@ export function ResponsiveCare({
         onStartCareForChild={(childId, scene, seedText) => {
           setQuestion({ child_id: childId, scene, age: "24—36个月", question: seedText });
           setAnswer(null);
-          setSubTab("evidence");
+          selectSubTab("evidence");
           setMessage("已将异常雷达线索带入「循证观察与 STAR」，可直接生成照护对照与教研包。");
         }}
       />
@@ -755,7 +770,7 @@ export function ResponsiveCare({
             question: c.behavior_cue,
           });
           setAnswer(null);
-          setSubTab("evidence");
+          selectSubTab("evidence");
           setMessage(`已带入「${c.code}」现场线索，可直接点击「获取循证与 STAR 初稿」演练。`);
         }}
         onGenerateSeminarForCase={(c) => {

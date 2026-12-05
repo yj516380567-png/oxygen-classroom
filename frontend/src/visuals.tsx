@@ -1,5 +1,6 @@
 import { ArrowUpRight, Compass as CompassIcon, Plus, X } from "lucide-react";
 import { ReactNode, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Sector } from "./api";
 import {
   OXYGEN_WORDMARK_D,
@@ -191,7 +192,7 @@ export function Dialog({
       previousFocus?.focus();
     };
   }, []);
-  return (
+  const content = (
     <div
       className="modal-backdrop"
       onClick={(event) => {
@@ -219,6 +220,7 @@ export function Dialog({
       </section>
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }
 
 export function Empty({
